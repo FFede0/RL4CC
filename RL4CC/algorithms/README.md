@@ -113,9 +113,11 @@ and replaces its central value head:
 
   into a single feature vector and feeds it to `self.central_vf`.
 
-The policy and model must see consistent shapes; this is ensured by using the 
-same `mode` and `n_agents` configuration in both places via 
-`custom_model_config`.
+With one policy per agent, `concat` supports different observation and action
+widths, including dictionary actions with RLlib `Simplex` components. For
+mixed widths, MAPPO concatenates opponents in agent ID order and saves the
+input dimensions in each policy checkpoint. Use `avg` when the opponents of
+each agent have matching feature widths and corresponding features.
 
 Some older standalone policy checkpoints stored the bare name
 `CCPPOTorchPolicy` in place of an importable class. For a trusted

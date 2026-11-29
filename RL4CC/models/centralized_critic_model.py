@@ -11,13 +11,26 @@ from ray.rllib.evaluation.postprocessing import compute_advantages
 from ray.rllib.utils.torch_utils import convert_to_torch_tensor
 from ray.rllib.utils.framework import try_import_torch
 from ray.rllib.policy.sample_batch import SampleBatch
+from ray.rllib.models import ModelCatalog
 from ray.rllib.models.torch.misc import SlimFC
-from gymnasium.spaces import Discrete
 
 from gymnasium.spaces.utils import flatdim
 
 torch, nn = try_import_torch()
 import numpy as np
+
+
+def action_width(space):
+  # RLlib stores one scalar per discrete action (also inside Dict and Tuple).
+  _, shape = ModelCatalog.get_action_shape(space, framework="torch")
+  return int(np.prod(shape[1:]))
+
+
+def _opponent_widths(config, obs_width, act_width):
+  if "opponent_widths" in config:
+    return config["opponent_widths"]
+  count = 1 if config.get("mode") == "avg" else config.get("n_agents", 2) - 1
+  return obs_width * count, act_width * count
 
 
 class CentralizedValueMixin:
@@ -64,23 +77,15 @@ class CCPPOTorchPolicy(CentralizedValueMixin, PPOTorchPolicy):
     # run postprocessing
     if hasattr(self, "compute_central_vf"):
       assert other_agent_batches is not None
-      if self.config["enable_connectors"]:
-        # values() -> list of (other_policy, _, batch)
-        opponent_batches = [
-          triple[-1] for triple in other_agent_batches.values()
-        ]
-      else:
-        # values() -> list of (other_policy, batch)
-        opponent_batches = [pair[-1] for pair in other_agent_batches.values()]
+      # Keep the historical feature order for existing homogeneous checkpoints.
+      agents = other_agent_batches.keys()
+      if "opponent_widths" in custom_model_config:
+        agents = sorted(agents)
+      opponent_batches = [other_agent_batches[agent][-1] for agent in agents]
       # separate lists of observations and actions
       op_obs_list = [b[SampleBatch.CUR_OBS] for b in opponent_batches]
-      op_act_list = []
-      for b in opponent_batches:
-        original_shape = b[SampleBatch.ACTIONS].shape
-        arr2d = np.atleast_2d(b[SampleBatch.ACTIONS])
-        if original_shape != arr2d.shape:
-          arr2d = arr2d.T
-        op_act_list.append(arr2d)
+      op_act_list = [b[SampleBatch.ACTIONS].reshape(len(b[SampleBatch.OBS]), -1)
+                     for b in opponent_batches]
       # -- define observations and actions
       opponent_obs, opponent_actions = None, None
       if mode == "avg":
@@ -109,30 +114,14 @@ class CCPPOTorchPolicy(CentralizedValueMixin, PPOTorchPolicy):
         ).cpu().detach().numpy()
       )
     else:
-      n_other_agents = custom_model_config.get("n_agents", 2) - 1
-      if mode == "avg":
-        n_other_agents = 1
-      # policy hasn't been initialized yet, use zeros.
-      sample_batch[self.OPPONENT_OBS] = np.zeros_like(
-        np.concatenate(
-          [
-            sample_batch[SampleBatch.CUR_OBS] for _ in range(n_other_agents)
-          ],
-          axis = 1
-        )
+      # RLlib traces the loss with a dummy batch before any opponents act.
+      obs = sample_batch[SampleBatch.CUR_OBS]
+      actions = sample_batch[SampleBatch.ACTIONS]
+      obs_width, act_width = _opponent_widths(
+        custom_model_config, int(np.prod(obs.shape[1:])), int(np.prod(actions.shape[1:]))
       )
-      original_shape = sample_batch[SampleBatch.ACTIONS].shape
-      sample_act = np.atleast_2d(sample_batch[SampleBatch.ACTIONS])
-      if original_shape != sample_act.shape:
-        sample_act = sample_act.T
-      sample_batch[self.OPPONENT_ACTION] = np.zeros_like(
-        np.concatenate(
-          [
-            np.atleast_2d(sample_act) for _ in range(n_other_agents)
-          ],
-          axis = 1
-        )
-      )
+      sample_batch[self.OPPONENT_OBS] = np.zeros((len(obs), obs_width), dtype=obs.dtype)
+      sample_batch[self.OPPONENT_ACTION] = np.zeros((len(actions), act_width), dtype=actions.dtype)
       sample_batch[SampleBatch.VF_PREDS] = np.zeros_like(
         sample_batch[SampleBatch.REWARDS], dtype=np.float32
       )
@@ -186,24 +175,11 @@ class CustomTorchCCModel(TorchCentralizedCriticModel):
     )
     # get model configuration info
     custom_model_config = model_config.get("custom_model_config", {})
-    n_agents = custom_model_config["n_agents"]
     fcnet_hiddens = custom_model_config.get("central_vf_fcnet_hiddens", [16])
     fcnet_act = custom_model_config.get("central_vf_fcnet_activation", "tanh")
-    mode = custom_model_config.get("mode", "concat")
-    n_obs, n_acts = None, None
-    if mode == "concat":
-      n_obs = n_agents      # obs + opp_obs for all agents
-      n_acts = n_agents - 1 # opp_act
-    elif mode == "avg":
-      n_obs = 2             # obs + avg of opp_obs
-      n_acts = 1            # avg of opp_act
-    # central VF maps (obs, opp_obs, opp_act) -> vf_pred
-    input_size = None
-    try:
-      act_dim = 1 if isinstance(action_space, Discrete) else flatdim(action_space)
-      input_size = flatdim(obs_space) * n_obs + act_dim * n_acts
-    except Exception:
-      input_size = flatdim(obs_space) * n_obs + action_space.dim * n_acts
+    obs_width = flatdim(obs_space)
+    opponent_widths = _opponent_widths(custom_model_config, obs_width, action_width(action_space))
+    input_size = obs_width + sum(opponent_widths)
     layers = []
     for width in fcnet_hiddens:
       layers.append(SlimFC(input_size, width, activation_fn=fcnet_act))
