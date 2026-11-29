@@ -52,7 +52,6 @@ python -m coverage run --append --branch --source=RL4CC --omit="$omit" -m RL4CC.
 python -m coverage report -m
 ```
 
-Two strict expected failures document the centralized critic's hidden layers.
-With `[8, 4]`, the output layer receives the wrong number of features.
-With `[8, 8]`, the critic builds only one hidden layer. Existing checkpoints
-use that layout.
+The MAPPO tests check unequal and repeated hidden widths, train and restore
+a two-agent critic, and compare the next optimizer update from historical
+checkpoints with their original trained layout.

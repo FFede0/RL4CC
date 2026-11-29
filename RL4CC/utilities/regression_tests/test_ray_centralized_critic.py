@@ -105,7 +105,8 @@ def test_mappo_trains_and_restores_both_agent_policies(tmp_path, ray_runtime):
     ray_config={"num_rollout_workers": 0, "duration_unit": "timesteps",
                 "duration_per_worker": 8, "batch_size": 4, "num_train_batches": 1,
                 "callbacks_class": "RL4CC.callbacks.base_callbacks.BaseCallbacks",
-                "training": {"model": {"fcnet_hiddens": [8]}}},
+                "training": {"model": {"fcnet_hiddens": [8],
+                                       "custom_model_config": {"central_vf_fcnet_hiddens": [8, 4]}}}},
   )
   algo.build()
   try:
@@ -124,16 +125,12 @@ def test_mappo_trains_and_restores_both_agent_policies(tmp_path, ray_runtime):
     restored.stop()
 
 
-@pytest.mark.xfail(strict=True, raises=RuntimeError,
-                   reason="The output expects 4 features but the preceding layer emits 8.")
 def test_unequal_hidden_widths_produce_one_value_per_timestep():
   policy = make_policy(hiddens=(8, 4))
   batch = trajectory(policy)
   assert batch[SampleBatch.VF_PREDS].shape == (2,)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="Existing [8, 8] checkpoints have a single 8-unit hidden layer.")
 def test_repeated_hidden_widths_include_every_configured_layer():
   policy = make_policy(hiddens=(8, 8))
   assert [m.out_features for m in policy.model.central_vf.modules()
