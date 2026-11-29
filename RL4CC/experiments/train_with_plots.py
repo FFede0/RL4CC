@@ -34,13 +34,12 @@ class TrainingExperimentWithPlots(TrainingExperiment):
     self.evaluations = []
     self.merged_evaluations = {}
     self.custom_metrics_keys = []
-    if self.logdir is None:
-      self.logger.warn("logdir is not defined. Using default logdir.")
-    self.plots_folder = os.path.join(self.logdir, "plots")
+    self.plots_folder = os.path.join(self.logdir, "plots") if self.logdir else None
   
   def execute_after_training(self, algo: Algorithm):
-    if not os.path.exists(self.plots_folder):
-      os.makedirs(self.plots_folder)
+    if self.plots_folder is None:
+      self.plots_folder = os.path.join(self.logdir, "plots")
+    os.makedirs(self.plots_folder, exist_ok=True)
     self.manage_evaluation_files()
     self.manage_custom_metrics_keys()
     self.plot()

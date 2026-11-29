@@ -44,12 +44,10 @@ class PPOConfigGenerator(AlgoConfigGenerator):
     # train batch size
     if "rollout_fragment_length" in all_params:
       rfl = all_params["rollout_fragment_length"]
+      worker_key = self._ray_key("num_rollout_workers")
       nw = max(
         1,
-        all_params.get(
-          "num_rollout_workers",
-          self.base_algo_config["num_rollout_workers"]
-        )
+        all_params.get(worker_key, self.base_algo_config[worker_key])
       )
       if self.is_tuned(rfl):
         all_params["_RL4CC_INTERNALS_num_workers"] = nw
@@ -64,12 +62,14 @@ class PPOConfigGenerator(AlgoConfigGenerator):
     # sgd batch size
     if "batch_size" in all_params:
       batch_size = all_params.pop("batch_size")
-      all_params["sgd_minibatch_size"] = batch_size
+      if self._ray_key("sgd_minibatch_size") == "sgd_minibatch_size":
+        all_params["sgd_minibatch_size"] = batch_size
       all_params["minibatch_size"] = batch_size
     # number of sgd iterations
     if "num_train_batches" in all_params:
       num_batches = all_params.pop("num_train_batches")
-      all_params["num_sgd_iter"] = num_batches
+      if self._ray_key("num_sgd_iter") == "num_sgd_iter":
+        all_params["num_sgd_iter"] = num_batches
       all_params["num_epochs"] = num_batches
   
   def count_sampled_steps(
@@ -79,7 +79,7 @@ class PPOConfigGenerator(AlgoConfigGenerator):
     Counts the number of sampled steps according to the given `AlgorithmConfig`
     """
     # number of rollout workers
-    nw = algo_config["num_rollout_workers"]
+    nw = algo_config[self._ray_key("num_rollout_workers")]
     # number of collected steps
     for wid in range(1, max(nw, 1) + 1):
       # number of collected steps (per worker)
@@ -105,8 +105,8 @@ class PPOConfigGenerator(AlgoConfigGenerator):
     Counts the number of trained steps according to the given `AlgorithmConfig`
     """
     # number of steps sampled from experience
-    sgdbs = algo_config["sgd_minibatch_size"]
-    sgdit = algo_config["num_sgd_iter"]
+    sgdbs = algo_config[self._ray_key("sgd_minibatch_size")]
+    sgdit = algo_config[self._ray_key("num_sgd_iter")]
     self.logger.log(
       f"{self.replace_tune_objects(sgdit)} batch(es) of size "
       f"{self.replace_tune_objects(sgdbs)} sampled from experience to train", 
@@ -124,13 +124,9 @@ class PPOConfigGenerator(AlgoConfigGenerator):
   def incompatible_batch_and_sampled_steps(
       self, algo_config: AlgorithmConfig
     ) -> bool:
-    if not self.use_tune:
-      batch_size = algo_config["sgd_minibatch_size"]
-      sampled_steps = algo_config["train_batch_size"]
-      return batch_size > sampled_steps
-    else:
-      batch_size = algo_config["sgd_minibatch_size"]
-      sampled_steps = algo_config["train_batch_size"]
+    batch_size = algo_config[self._ray_key("sgd_minibatch_size")]
+    sampled_steps = algo_config["train_batch_size"]
+    if self.use_tune:
       if self.is_tuned(batch_size):
         try:
           batch_size = batch_size.lower
@@ -145,4 +141,4 @@ class PPOConfigGenerator(AlgoConfigGenerator):
           sampled_steps = sampled_steps.upper
         except Exception:
           sampled_steps = max(sampled_steps.categories)
-      return batch_size > sampled_steps
+    return batch_size > sampled_steps

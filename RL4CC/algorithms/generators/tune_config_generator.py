@@ -17,9 +17,12 @@ from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from ray.rllib.utils.serialization import deserialize_type
 from ray.tune.search.hyperopt import HyperOptSearch
-from ray.air import RunConfig, CheckpointConfig
 from ray.tune.schedulers import ASHAScheduler
 from ray.tune import TuneConfig
+try:
+  from ray.tune import RunConfig, CheckpointConfig
+except ImportError:
+  from ray.air import RunConfig, CheckpointConfig
 from datetime import datetime
 from typing import Tuple
 import os

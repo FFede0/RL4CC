@@ -7,7 +7,7 @@ for PPO, DQN and SAC. Expected outputs are saved in suitable subdirectories
 accoding to the tested version of Ray (2.8.1, 2.10.0, 2.20.0). 
 
 > [!CAUTION]
-> When using python >= 3.10 and Ray >= 2.8.1, install numpy < 2.0.0 to avoid 
+> For the historical fixtures above, install numpy < 2.0.0 to avoid
 > issues with `np.product`.
 
 Regression tests are automatically performed by running:
@@ -25,3 +25,18 @@ while regular outputs are saved in `regression_tests/LOGDIR`.
 > in `info` when restoring a checkpoint (at least, it is saved in the 
 > progress file right from the start). This has to be fixed as soon as 
 > possible!
+
+
+### Ray 2.60.1 compatibility tests
+
+From the repository root, install the CPU test dependencies in a virtual
+environment and run the following commands.
+
+```bash
+python -m pip install 'ray[rllib,tune]==2.60.1' torch numpy matplotlib pandas pytest fastapi
+python -m pytest -q RL4CC/utilities/regression_tests/test_ray*.py
+python -m RL4CC.utilities.regression_tests.test_custom_torch_model_ac
+```
+
+The training tests start a local Ray runtime and use temporary directories for
+their logs and checkpoints.

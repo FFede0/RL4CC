@@ -74,7 +74,7 @@ class Tuner:
       )
       # ...generate Tuner
       self.tuner = RayTuner(
-        algo,
+        getattr(self.algo_config_generator, "tune_trainable", algo),
         run_config = self.run_config,
         param_space = self.algo_config.to_dict(),
         tune_config = self.tuner_config,
@@ -102,7 +102,7 @@ class Tuner:
         # path to previous experiments
         path = checkpoint_path,
         # algorithm
-        trainable = algo,
+        trainable = getattr(self.algo_config_generator, "tune_trainable", algo),
         # resume instructions
         resume_errored = restore_config.get("resume_errored", False),
         restart_errored = restore_config.get("restart_errored", False),

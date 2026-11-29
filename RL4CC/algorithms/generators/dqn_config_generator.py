@@ -16,10 +16,26 @@ limitations under the License.
 from RL4CC.algorithms.generators.algo_config_generator import AlgoConfigGenerator
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
+from ray.rllib.algorithms.dqn import DQN as RayDQN
 from ray.rllib.algorithms.dqn.dqn import calculate_rr_weights
+from ray.rllib.utils.from_config import from_config
+from ray.rllib.utils.replay_buffers.replay_buffer import ReplayBuffer
+from packaging.version import Version
+from ray import __version__ as ray_version
 from ray.rllib.algorithms import AlgorithmConfig
 from typing import Tuple
 from ray import tune
+
+
+class DQN(RayDQN):
+  def _create_local_replay_buffer_if_necessary(self, config):
+    # Ray 2.60 validates the buffer type into a class but expects a path in setup.
+    buffer = config.get("replay_buffer_config") or {}
+    if (not config["enable_env_runner_and_connector_v2"]
+        and isinstance(buffer.get("type"), type)
+        and not buffer.get("no_local_replay_buffer")):
+      return from_config(ReplayBuffer, buffer)
+    return super()._create_local_replay_buffer_if_necessary(config)
 
 
 class DQNConfigGenerator(AlgoConfigGenerator):
@@ -37,6 +53,25 @@ class DQNConfigGenerator(AlgoConfigGenerator):
       ("training_intensity", "training")
     ]
   
+  def generate_default_config(self):
+    super().generate_default_config()
+    self.tune_trainable = self.algo
+    if self.algo == "DQN" and Version(ray_version).release[:2] == (2, 60):
+      self.base_algo_config.algo_class = DQN
+      self.tune_trainable = DQN
+
+  def update_special_keys(
+      self, all_params, env_config, exp_logdir=None, eval_interval=None
+    ):
+    super().update_special_keys(all_params, env_config, exp_logdir, eval_interval)
+    if hasattr(self.base_algo_config, "api_stack") and not all_params["enable_rl_module_and_learner"]:
+      # Derive the effective replay batch from train_batch_size on the Policy stack.
+      all_params.setdefault("train_batch_size_per_learner", None)
+      # The Policy stack stores SampleBatches in a multi-agent replay buffer.
+      buffer = all_params.setdefault("replay_buffer_config", {})
+      buffer.setdefault("type", "MultiAgentPrioritizedReplayBuffer")
+      buffer.setdefault("capacity", self.base_algo_config.replay_buffer_config["capacity"])
+
   def convert_training_parameters(self, all_params: dict):
     """
     Defines the appropriate parameters related to the definition and 
@@ -53,12 +88,10 @@ class DQNConfigGenerator(AlgoConfigGenerator):
       num_batches = all_params.pop("num_train_batches")
       all_params["_RL4CC_INTERNALS_num_train_batches"] = num_batches
       # number of rollout workers and collected steps per worker
+      worker_key = self._ray_key("num_rollout_workers")
       nw = max(
         1, 
-        all_params.get(
-          "num_rollout_workers",
-          self.base_algo_config["num_rollout_workers"]
-        ) + 1
+        all_params.get(worker_key, self.base_algo_config[worker_key]) + 1
       )
       rfl = all_params.get(
         "rollout_fragment_length",
@@ -102,7 +135,7 @@ class DQNConfigGenerator(AlgoConfigGenerator):
     Counts the number of sampled steps according to the given `AlgorithmConfig`
     """
     # number of rollout workers
-    nw = algo_config["num_rollout_workers"]
+    nw = algo_config[self._ray_key("num_rollout_workers")]
     # proportion between collection and training
     citer, _ = self.calculate_rr_weights(algo_config)
     # number of collected steps

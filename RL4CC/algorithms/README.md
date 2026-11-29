@@ -40,7 +40,7 @@ configurable via `custom_model_config`.
 RL4CC:
 
 - Registers `MAPPO` in RLlib’s algorithm registry.
-- Registers `CCPPOTorchPolicy` in RLlib’s policy registry.
+- Stores the importable `CCPPOTorchPolicy` class in MAPPO checkpoints.
 - Registers `CustomTorchCCModel` under the name `"centralizedcritic"` 
 in `ModelCatalog`.
 

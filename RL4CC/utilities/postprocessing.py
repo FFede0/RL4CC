@@ -80,14 +80,14 @@ def evaluate_policy(
     evaluation_steps = []
 
     # Reset environment with a new seed
-    seed = rng.integers(0, high=seed_max_value, size=1)
+    seed = int(rng.integers(seed_max_value))
     obs, _ = env.reset(seed=seed)
 
-    done = False
+    done = truncated = False
     total_episode_reward = 0.0
     step = 0
     # run episode
-    while not done:
+    while not (done or truncated):
       action, RNN_state_outputs, extra_info = policy.compute_single_action(
         obs, explore=explore
       )

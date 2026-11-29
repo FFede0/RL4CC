@@ -30,6 +30,8 @@ class BaseMultiAgentEnvironment(MultiAgentEnv):
     self.define_observation_spaces()
     # define action space
     self.define_action_spaces()
+    self._agent_ids = set(self.agents)
+    super().__init__()
     # reset
     self.reset(seed=seed)
     self._action_space_in_preferred_format = True
@@ -91,7 +93,8 @@ class BaseMultiAgentEnvironment(MultiAgentEnv):
     returned observations dict
     """
     obs = {
-      agent: np.array([self.current_time]) for agent in self.agents
+      agent: np.array([self.current_time], dtype=self.observation_space[agent].dtype)
+      for agent in self.agents
     }
     reward = self.compute_reward()
     obs_info = {

@@ -65,7 +65,7 @@ class BaseEnvironment(gym.Env):
     self.action_space = Discrete(1)
   
   def observation(self):
-    obs = np.array([self.current_time])
+    obs = np.array([self.current_time], dtype=self.observation_space.dtype)
     obs_info = {
       "current_time": self.current_time,
       "reward": self.compute_reward()

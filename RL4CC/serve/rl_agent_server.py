@@ -19,7 +19,6 @@ from RL4CC.algorithms.algorithm import Algorithm
 
 from ray.rllib.connectors.agent.obs_preproc import ObsPreprocessorConnector
 from ray.rllib.utils.typing import AgentConnectorDataType
-from ray.rllib.policy.sample_batch import DEFAULT_POLICY_ID
 from gymnasium.spaces import Dict as gdict
 from fastapi.responses import JSONResponse
 from fastapi import FastAPI, HTTPException
@@ -154,47 +153,28 @@ def preprocess(obs, policy):
 
   return obs_pp
 
-def format_observation(unformatted_obs: dict) -> dict:
-  # format observation as required by the algorithm
-  observation = {}
-  for agent in algo.algo_config.policies:
-    agent_policy = algo.get_policy(agent)
-    obs_space = algo.algo.env_runner.spaces[agent][0] # [1] is action space, [0] is obs space.
-    # -- multi-agent setting
-    if agent != DEFAULT_POLICY_ID:
-      # ---- dict-like spaces
-      if unformatted_obs.get(agent) is None:
-          # Skip agents with missing observation.
-          continue
+def format_policy_observation(values: dict, policy):
+  policy_space = policy.observation_space
+  space = getattr(policy_space, "original_space", policy_space)
+  if isinstance(space, (dict, gdict)):
+    observation = {
+      key: np.asarray(value, dtype=space[key].dtype).reshape(space[key].shape)
+      for key, value in values.items()
+    }
+    if space is not policy_space:
+      return preprocess(observation, policy)
+    return observation
+  value, = values.values()
+  return np.asarray(value, dtype=space.dtype).reshape(space.shape)
 
-      if isinstance(obs_space, dict) or isinstance(obs_space, gdict):
-        for obs_key, obs_val in unformatted_obs[agent].items():
-          if agent not in observation:
-            observation[agent] = {}
-          observation[agent][obs_key] = np.array(obs_val).reshape(
-            obs_space[obs_key].shape
-          )
 
-        # The obs dict must be converted to 1D array.
-        observation[agent] = preprocess(observation[agent], agent_policy)
-      # ----
-      elif len(unformatted_obs[agent]) == 1:
-        obs_val = list(unformatted_obs[agent].values())[0]
-        observation[agent] = np.array(obs_val).reshape(obs_space.shape)
-
-    else:
-      # ---- dict-like spaces
-      if isinstance(obs_space, dict) or isinstance(obs_space, Dict):
-        for obs_key, obs_val in unformatted_obs.items():
-          observation[obs_key] = np.array(obs_val).reshape(
-            obs_space[obs_key].shape
-          )
-      # ----
-      else:
-        if len(unformatted_obs) == 1:
-          obs_val = list(unformatted_obs.values())[0]
-          observation = np.array(obs_val).reshape(obs_space.shape)
-  return observation
+def format_observation(unformatted_obs: dict):
+  if not algo.is_multi_agent():
+    return format_policy_observation(unformatted_obs, algo.get_policy())
+  return {
+    agent: format_policy_observation(unformatted_obs[agent], algo.get_policy(agent))
+    for agent in algo.algo_config.policies if unformatted_obs.get(agent) is not None
+  }
 
 
 ##############################################################################
