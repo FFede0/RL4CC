@@ -7,6 +7,7 @@ from ray.rllib.policy import Policy
 from ray.rllib.policy.sample_batch import SampleBatch
 
 from RL4CC.algorithms.generators_factory import ACGfactory
+from RL4CC.algorithms.algorithm import Algorithm
 from RL4CC.algorithms.mappo import CCPPOTorchPolicy
 
 
@@ -94,6 +95,33 @@ def test_checkpoint_restores_the_next_critic_update(tmp_path):
   after = trajectory(restored)[SampleBatch.VF_PREDS]
   assert not np.array_equal(before, after)
   np.testing.assert_array_equal(after, trajectory(policy)[SampleBatch.VF_PREDS])
+
+
+def test_mappo_trains_and_restores_both_agent_policies(tmp_path, ray_runtime):
+  algo = Algorithm(
+    "MAPPO", logdir=str(tmp_path),
+    env_config={"env_name": "BaseMultiAgentEnvironment", "agents": ["a", "b"],
+                "min_time": 0, "max_time": 4, "time_step": 1},
+    ray_config={"num_rollout_workers": 0, "duration_unit": "timesteps",
+                "duration_per_worker": 8, "batch_size": 4, "num_train_batches": 1,
+                "callbacks_class": "RL4CC.callbacks.base_callbacks.BaseCallbacks",
+                "training": {"model": {"fcnet_hiddens": [8]}}},
+  )
+  algo.build()
+  try:
+    result = algo.train()
+    metrics = result.get("env_runners", result)["custom_metrics"]
+    for agent in ("a", "b"):
+      assert isinstance(algo.get_policy(agent), CCPPOTorchPolicy)
+      assert metrics[f"current_time_{agent}_avg_mean"] == pytest.approx(2.5)
+    checkpoint = algo.save_checkpoint(path=str(tmp_path / "checkpoint"))
+  finally:
+    algo.stop()
+  restored = Algorithm("MAPPO", checkpoint_path=checkpoint)
+  try:
+    assert restored.train()["training_iteration"] == 2
+  finally:
+    restored.stop()
 
 
 @pytest.mark.xfail(strict=True, raises=RuntimeError,

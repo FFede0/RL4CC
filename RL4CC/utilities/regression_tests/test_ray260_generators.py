@@ -3,12 +3,20 @@ import unittest
 from pathlib import Path
 
 from ray.rllib.algorithms import AlgorithmConfig
+from ray.tune.registry import get_trainable_cls
 
 from RL4CC.algorithms.generators_factory import ACGfactory
 
 
 @unittest.skipUnless(hasattr(AlgorithmConfig, "api_stack"), "requires RLlib's split API stacks")
 class RayConfigGeneratorTests(unittest.TestCase):
+  def test_registered_mappo_default_config_validates(self):
+    config = get_trainable_cls("MAPPO").get_default_config()
+    config.validate()
+    self.assertEqual(config.model["custom_model"], "centralizedcritic")
+    self.assertFalse(config.enable_rl_module_and_learner)
+    self.assertFalse(config.enable_env_runner_and_connector_v2)
+
   def test_existing_algorithm_configuration_files(self):
     fixtures = Path(__file__).resolve().parents[2] / "config_files" / "regression_tests"
     for algorithm in ("PPO", "MAPPO", "DQN", "SAC"):

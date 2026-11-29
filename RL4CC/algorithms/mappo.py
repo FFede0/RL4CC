@@ -17,4 +17,7 @@ class MAPPO(PPO):
 class MAPPOConfig(PPOConfig):
   def __init__(self, algo_class = None):
     super().__init__(algo_class = algo_class or MAPPO)
+    if hasattr(self, "api_stack"):
+      # CCPPOTorchPolicy uses a ModelV2 centralized critic.
+      self.api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
     self.model["custom_model"] = "centralizedcritic"
