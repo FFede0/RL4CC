@@ -93,6 +93,7 @@ def test_training_experiment(
   num_passed_tests = 0
   total_num_tests = 0
   # run training experiment
+  exp_logdir = None
   exp_config_file = os.path.join(
     base_config_folder, f"{name}/exp_config.json"
   )
@@ -121,7 +122,7 @@ def test_training_experiment(
     )
   total_num_tests += 1
   # resume training experiment from last checkpoint
-  if exp_config is not None:
+  if exp_logdir is not None:
     if update_experiment_config(exp_config, exp_logdir):
       exp_config_file = write_config_file(
         json.dumps(exp_config, indent=2), 

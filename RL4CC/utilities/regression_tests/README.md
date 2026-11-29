@@ -40,3 +40,19 @@ python -m RL4CC.utilities.regression_tests.test_custom_torch_model_ac
 
 The training tests start a local Ray runtime and use temporary directories for
 their logs and checkpoints.
+
+To measure coverage of the RL4CC package in the process running the tests,
+install `coverage` in the same environment and run both checks under it.
+
+```bash
+python -m pip install coverage
+omit='*/utilities/regression_tests/*,*/run_regression_tests.py'
+python -m coverage run --branch --source=RL4CC --omit="$omit" -m pytest -q RL4CC/utilities/regression_tests/test_ray*.py
+python -m coverage run --append --branch --source=RL4CC --omit="$omit" -m RL4CC.utilities.regression_tests.test_custom_torch_model_ac
+python -m coverage report -m
+```
+
+Two strict expected failures document the centralized critic's hidden layers.
+With `[8, 4]`, the output layer receives the wrong number of features.
+With `[8, 8]`, the critic builds only one hidden layer. Existing checkpoints
+use that layout.

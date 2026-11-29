@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
+import pytest
 from ray.tune import logger as tune_logger
 
 from ray.rllib.algorithms.ppo import PPOConfig
@@ -48,9 +49,8 @@ class TrainingTests(unittest.TestCase):
     with gzip.open(self.output / "result.json.gz", "rt") as stream:
       assert [json.loads(line)["training_iteration"] for line in stream] == [1, 2]
 
+  @pytest.mark.usefixtures("ray_runtime")
   def test_training_and_resume(self):
-    import ray
-
     config = {
       "algorithm": "PPO",
       "env_config": {"env_name": "BaseEnvironment", "min_time": 0,
@@ -68,50 +68,46 @@ class TrainingTests(unittest.TestCase):
       "logdir": str(self.output), "evaluation_interval": 1,
       "stopping_criteria": {"max_iterations": 1},
     }
-    ray.init(address="local", num_cpus=1, include_dashboard=False)
-    try:
-      exp = TrainingExperimentWithPlots(exp_config=config)
-      exp.run()
-      output = Path(exp.logdir)
-      assert output.parent == self.output
-      assert (output / "plots/current_time_last_evaluation.png").stat().st_size > 0
-      with (output / "exp_progress.json").open() as stream:
-        progress = json.load(stream)
-      assert progress["last_iteration"] == 1
+    exp = TrainingExperimentWithPlots(exp_config=config)
+    exp.run()
+    output = Path(exp.logdir)
+    assert output.parent == self.output
+    assert (output / "plots/current_time_last_evaluation.png").stat().st_size > 0
+    with (output / "exp_progress.json").open() as stream:
+      progress = json.load(stream)
+    assert progress["last_iteration"] == 1
 
-      resumed = TrainingExperimentWithPlots(exp_config={
-        "algorithm": "PPO", "from_checkpoint": progress["last_checkpoint_dir"],
-        "evaluation_interval": 1, "save_manual_checkpoints": True,
-        "stopping_criteria": {"max_iterations": 1},
-      })
-      resumed.run()
-      with (Path(resumed.logdir) / "exp_progress.json").open() as stream:
-        progress = json.load(stream)
-      assert progress["last_iteration"] == 2
-      restored = Algorithm("PPO", checkpoint_path=progress["last_checkpoint_dir"])
-      try:
-        assert restored.last_iteration() == 2
-        assert restored.train()["training_iteration"] == 3
-      finally:
-        restored.stop()
-      for iteration in range(3):
-        with (output / "custom_metrics" / f"iteration_{iteration}.json").open() as stream:
-          assert len(json.load(stream)["current_time"]) == 4
-      with (output / "progress.csv").open() as stream:
-        assert [row["training_iteration"] for row in csv.DictReader(stream)] == ["1", "2", "3"]
-      with (output / "evaluations.json").open() as stream:
-        evaluations = json.load(stream)["evaluations"]
-      assert [e["after_training_iteration"] for e in evaluations] == [1, 2]
-      assert all(e["hist_stats"]["episode_lengths"] == [4] for e in evaluations)
-      if not hasattr(tune_logger, "UnifiedLogger"):
-        # Deploying a checkpoint must not require the training machine's logdir.
-        relative = Path(progress["last_checkpoint_dir"]).relative_to(output)
-        moved = output.rename(self.output / "moved")
-        deployed = Algorithm("PPO", checkpoint_path=str(moved / relative))
-        try:
-          assert deployed.compute_single_action(np.array([0], dtype=np.float32)) == 0
-          assert not output.exists()
-        finally:
-          deployed.stop()
+    resumed = TrainingExperimentWithPlots(exp_config={
+      "algorithm": "PPO", "from_checkpoint": progress["last_checkpoint_dir"],
+      "evaluation_interval": 1, "save_manual_checkpoints": True,
+      "stopping_criteria": {"max_iterations": 1},
+    })
+    resumed.run()
+    with (Path(resumed.logdir) / "exp_progress.json").open() as stream:
+      progress = json.load(stream)
+    assert progress["last_iteration"] == 2
+    restored = Algorithm("PPO", checkpoint_path=progress["last_checkpoint_dir"])
+    try:
+      assert restored.last_iteration() == 2
+      assert restored.train()["training_iteration"] == 3
     finally:
-      ray.shutdown()
+      restored.stop()
+    for iteration in range(3):
+      with (output / "custom_metrics" / f"iteration_{iteration}.json").open() as stream:
+        assert len(json.load(stream)["current_time"]) == 4
+    with (output / "progress.csv").open() as stream:
+      assert [row["training_iteration"] for row in csv.DictReader(stream)] == ["1", "2", "3"]
+    with (output / "evaluations.json").open() as stream:
+      evaluations = json.load(stream)["evaluations"]
+    assert [e["after_training_iteration"] for e in evaluations] == [1, 2]
+    assert all(e["hist_stats"]["episode_lengths"] == [4] for e in evaluations)
+    if not hasattr(tune_logger, "UnifiedLogger"):
+      # Deploying a checkpoint must not require the training machine's logdir.
+      relative = Path(progress["last_checkpoint_dir"]).relative_to(output)
+      moved = output.rename(self.output / "moved")
+      deployed = Algorithm("PPO", checkpoint_path=str(moved / relative))
+      try:
+        assert deployed.compute_single_action(np.array([0], dtype=np.float32)) == 0
+        assert not output.exists()
+      finally:
+        deployed.stop()

@@ -138,16 +138,17 @@ class CCPPOTorchPolicy(CentralizedValueMixin, PPOTorchPolicy):
     # save original value function
     vf_saved = model.value_function
     # calculate loss with a custom value function
-    model.value_function = lambda: self.model.central_value_function(
+    central_values = model.central_value_function(
       train_batch[SampleBatch.CUR_OBS],
       train_batch[self.OPPONENT_OBS],
       train_batch[self.OPPONENT_ACTION],
     )
-    self._central_value_out = model.value_function()
-    loss = super().loss(model, dist_class, train_batch)
-    # restore original value function
-    model.value_function = vf_saved
-    return loss
+    self._central_value_out = central_values
+    model.value_function = lambda: central_values
+    try:
+      return super().loss(model, dist_class, train_batch)
+    finally:
+      model.value_function = vf_saved
 
   def loss(self, model, dist_class, train_batch):
     return self._loss_with_central_critic(model, dist_class, train_batch)

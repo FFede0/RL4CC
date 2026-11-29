@@ -61,43 +61,33 @@ def compare_dictionaries(
   Return True if the content of two dictionaries (possibly with nested keys)
   is equal
   """
-  equal = True
+  ignored = set(ignore_keys or ())
   different_keys = []
-  for key, val in d1.items():
-    if ignore_keys is not None and key not in ignore_keys:
-      if key in d2:
-        if isinstance(val, dict):
-          e, d = compare_dictionaries(d1[key], d2[key], ignore_keys)
-          if not e:
-            different_keys += d
-            equal = False
-        elif isinstance(val, list) or isinstance(val, tuple):
-          if len(val) > 0 and (
-              isinstance(val[0], list) or isinstance(val[0], tuple)
-            ):
-            for l1,l2 in zip(val, d2[key]):
-              if any([v1 != v2 for v1, v2 in zip(l1,l2)]):
-                different_keys.append(key)
-                equal = False
-          else:
-            if any([v1 != v2 for v1, v2 in zip(val, d2[key])]):
-              different_keys.append(key)
-              equal = False
+
+  def compare(left, right, key):
+    if isinstance(left, dict) and isinstance(right, dict):
+      for child in dict.fromkeys([*left, *right]):
+        if child in ignored:
+          continue
+        if child not in left or child not in right:
+          different_keys.append(child)
         else:
-          if key == "logdir":
-            v1 = "/".join(val.split("/")[:-1])
-            v2 = "/".join(d2[key].split("/")[:-1])
-            if v1 != v2:
-              different_keys.append(key)
-              equal = False
-          else:
-            if val != d2[key]:
-              different_keys.append(key)
-              equal = False
-      else:
+          compare(left[child], right[child], child)
+    elif isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+      if len(left) != len(right):
         different_keys.append(key)
-        return False, different_keys
-  return equal, different_keys
+      else:
+        for a, b in zip(left, right):
+          compare(a, b, key)
+    else:
+      if key == "logdir" and isinstance(left, str) and isinstance(right, str):
+        # The final directory component identifies an individual run.
+        left, right = os.path.dirname(left), os.path.dirname(right)
+      if left != right:
+        different_keys.append(key)
+
+  compare(d1, d2, None)
+  return not different_keys, different_keys
 
 def compute_deviation(
     baseline: pd.Series, target: pd.Series

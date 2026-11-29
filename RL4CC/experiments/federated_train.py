@@ -114,58 +114,36 @@ class FederatedTrainingExperiment(TrainingExperiment):
       weights: dict, 
       agents: list, 
       networs_to_aggregate: list = ["all"],
-      private_layers: list = None
+      private_layers: list = None,
+      *,
+      receiver: str = None
     ):
-    # find all keys that appear in any model
-    network_layers = set().union(*[weights[ag].keys() for ag in agents])
-    local_network_layer = {ag: {} for ag in agents}
+    """Average selected layers over agents when they also fit the receiver."""
+    if receiver is None:
+      recipients = agents
+      donor_weights = weights
+    else:
+      recipients = [receiver]
+      donor_weights = {ag: weights[ag] for ag in agents}
+    participants = set(agents).union(recipients)
+    network_layers = set().union(*(weights[ag] for ag in agents))
     shared_network_layer = []
     for layer_key in network_layers:
-      # extract values from agents that have this layer_key
-      layer_weights = [weights[ag].get(layer_key, None) for ag in agents]
-      # check networks to aggregate
-      if networs_to_aggregate != ["all"]:
-        if all(
-            not layer_key.startswith(prefix) for prefix in networs_to_aggregate
-          ):
-          for ag, v in zip(agents, layer_weights):
-            local_network_layer[ag][layer_key] = v
-          continue
-      # private layers are local only
-      if private_layers is not None:
-        if any(layer_key.startswith(prefix) for prefix in private_layers):
-          for ag, v in zip(agents, layer_weights):
-            local_network_layer[ag][layer_key] = v
-          continue
-      # check if layer_key is present for all agents
-      if any(v is None for v in layer_weights):
-        # -- not aggregatable; store individually
-        for ag, v in zip(agents, layer_weights):
-          if v is not None:
-            local_network_layer[ag][layer_key] = v
+      if networs_to_aggregate != ["all"] and not layer_key.startswith(
+          tuple(networs_to_aggregate)
+        ):
         continue
-      # check if shapes are consistent
-      shapes = [v.shape for v in layer_weights]
-      if len(set(shapes)) != 1:
-        # -- inconsistent shapes; store individually
-        for ag, v in zip(agents, layer_weights):
-          local_network_layer[ag][layer_key] = v
+      if layer_key.startswith(tuple(private_layers or [])):
         continue
-      # aggregatable
-      shared_network_layer.append(layer_key)
-    # aggregate the weights of the shared part of the network
+      layer_weights = [weights[ag].get(layer_key) for ag in participants]
+      if all(v is not None for v in layer_weights) and len(
+          {v.shape for v in layer_weights}
+        ) == 1:
+        shared_network_layer.append(layer_key)
     aggregated_shared = self.aggregate_shared_weights(
-      weights, agents, shared_network_layer
+      donor_weights, agents, shared_network_layer
     )
-    # save aggregated weights per agent
-    aggregated_weights = {}
-    for ag in agents:
-      aggregated_weights[ag] = {}
-      # -- add shared averaged parameters
-      aggregated_weights[ag].update(aggregated_shared)
-      # -- add agent-specific parameters
-      aggregated_weights[ag].update(local_network_layer[ag])
-    return aggregated_weights
+    return {ag: {**weights[ag], **aggregated_shared} for ag in recipients}
   
   def aggregate_shared_weights(
       self, weights: dict, agents: list, shared_network_layer: list

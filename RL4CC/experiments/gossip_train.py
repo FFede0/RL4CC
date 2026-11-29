@@ -86,13 +86,10 @@ class GossipTrainingExperiment(FederatedTrainingExperiment):
         neighbors, size = self.n_models_to_share, replace = False
       ).tolist()
       # -- aggregate
-      agg_weigths_agent = self.aggregate(
-        {n: weights[n] for n in pairs[agent]}, 
-        pairs[agent], 
-        self.networks_to_aggregate, 
-        self.private_layers
-      )
-      agg_weights[agent] = agg_weigths_agent[pairs[agent][0]]
+      agg_weights.update(self.aggregate(
+        weights, pairs[agent], self.networks_to_aggregate, self.private_layers,
+        receiver = agent
+      ))
     # save the aggregated weights
     with open(os.path.join(weights_folder, "agg_weights.json"), "w") as ost:
       json.dump(
