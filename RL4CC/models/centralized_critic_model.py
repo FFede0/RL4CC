@@ -33,6 +33,24 @@ class CCPPOTorchPolicy(CentralizedValueMixin, PPOTorchPolicy):
     PPOTorchPolicy.__init__(self, observation_space, action_space, config)
     CentralizedValueMixin.__init__(self)
 
+  def set_state(self, state):
+    if isinstance(self.model, CustomTorchCCModel) and self.model._matches_legacy_critic(state):
+      # RLlib loads optimizer slots before weights. Keep the exact trained graph
+      # and parameter order on every tower before handing the state back to PPO.
+      removed = set(self.model.central_vf[-2].parameters())
+      for tower in self.model_gpu_towers:
+        del tower.central_vf[-2]
+      indices = {p: i for i, p in enumerate(self.model.parameters())}
+      for i, optimizer in enumerate(self._optimizers):
+        for p in removed:
+          optimizer.state.pop(p, None)
+        for group in optimizer.param_groups:
+          group["params"] = [p for p in group["params"] if p not in removed]
+        self.multi_gpu_param_groups[i] = {
+          indices[p] for group in optimizer.param_groups for p in group["params"]
+        }
+    super().set_state(state)
+
   def _centralized_critic_postprocessing(
       self, sample_batch, other_agent_batches = None, episode = None
     ):
@@ -185,21 +203,24 @@ class CustomTorchCCModel(TorchCentralizedCriticModel):
       input_size = flatdim(obs_space) * n_obs + act_dim * n_acts
     except Exception:
       input_size = flatdim(obs_space) * n_obs + action_space.dim * n_acts
-    if len(fcnet_hiddens) > 1:
-      hiddens = []
-      prev_size = input_size
-      for n in fcnet_hiddens[:-1]:
-        hiddens.append(SlimFC(prev_size, n, activation_fn=fcnet_act))
-        prev_size = n
-      self.central_vf = nn.Sequential(
-        *hiddens,
-        SlimFC(fcnet_hiddens[-1], 1),
-      )
-    else:
-      self.central_vf = nn.Sequential(
-        SlimFC(input_size, fcnet_hiddens[0], activation_fn=fcnet_act),
-        SlimFC(fcnet_hiddens[-1], 1),
-      )
+    layers = []
+    for width in fcnet_hiddens:
+      layers.append(SlimFC(input_size, width, activation_fn=fcnet_act))
+      input_size = width
+    self.central_vf = nn.Sequential(*layers, SlimFC(input_size, 1))
+
+  def _matches_legacy_critic(self, state):
+    config = (state.get("policy_spec") or {}).get("config") or {}
+    model_options = config.get("model", {}).get("custom_model_config", {})
+    widths = model_options.get("central_vf_fcnet_hiddens", ())
+    if len(widths) < 2 or widths[-2] != widths[-1] or len(self.central_vf) != len(widths) + 1:
+      return False
+    # The historical layout omitted the last hidden layer. It could train only
+    # when the two final configured widths matched.
+    legacy = nn.Sequential(*list(self.central_vf)[:-2], self.central_vf[-1])
+    expected = {"central_vf." + k: v.shape for k, v in legacy.state_dict().items()}
+    actual = {k: v.shape for k, v in state["weights"].items() if k.startswith("central_vf.")}
+    return actual == expected
 
   def forward(self, input_dict, state, seq_lens):
     model_out, _ = self.model.forward(input_dict, state, seq_lens)

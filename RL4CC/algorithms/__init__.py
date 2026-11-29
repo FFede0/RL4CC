@@ -6,7 +6,6 @@ from RL4CC.algorithms.mappo import MAPPOConfig
 
 from ray.rllib.algorithms.registry import (
   ALGORITHMS_CLASS_TO_NAME,
-  POLICIES,
   ALGORITHMS
 )
 
@@ -16,4 +15,3 @@ def _import_mappo():
 
 ALGORITHMS_CLASS_TO_NAME["MAPPO"] = "MAPPO"
 ALGORITHMS["MAPPO"] = _import_mappo
-POLICIES["CCPPOTorchPolicy"] = RL4CC.models.centralized_critic_model.CCPPOTorchPolicy
