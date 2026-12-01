@@ -12,5 +12,6 @@ except ImportError:
 try:
   from RL4CC.algorithms.generators.morl_algorithm_generatory import MORLAlgorithmGenerator
   from RL4CC.algorithms.generators.envelope_qlearning_generator import EnvelopeQLearningGenerator
+  from RL4CC.algorithms.generators.pgmorl_generator import PGMORLGenerator
 except ImportError:
   pass
