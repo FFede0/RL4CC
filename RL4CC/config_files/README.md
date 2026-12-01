@@ -285,10 +285,11 @@ These are:
   **Note that,** if the `num_tune_trials` parameter is -1, (virtually) infinite
   samples are generated until a stopping condition is met.
 - `metric`: the metric used to evaluate the performance of a given set of
-  parameters in a trial.
+  parameters in a trial. For the mean episode reward, Ray 2.40.0 and 2.60.1
+  use `env_runners/episode_reward_mean`. Ray 2.20.0 uses `episode_reward_mean`.
 - `mode`: the mode on which the values returned by the metric are evaluated.
   For instance, setting this parameter to `max` when considering an
-  `epsiode_reward_mean` metric, will place the trial that returns the highest
+  mean episode reward metric, will place the trial that returns the highest
   numerical value of the mean reward as the best trials.
 
 Additional (optional) parameters are:
@@ -368,11 +369,11 @@ Sample configuration (with a custom `ProgressReporter` logging on
 ```
 {
   "num_tune_trials": 10,
-  "metric": "episode_reward_mean",
-  "mode": "max"
+  "metric": "env_runners/episode_reward_mean",
+  "mode": "max",
   "search_algorithm": {
     "hyperopt_search": {
-      "metric": "episode_reward_mean",
+      "metric": "env_runners/episode_reward_mean",
       "mode": "max"
     }
   },

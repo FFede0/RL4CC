@@ -40,7 +40,7 @@ configurable via `custom_model_config`.
 RL4CC:
 
 - Registers `MAPPO` in RLlib’s algorithm registry.
-- Registers `CCPPOTorchPolicy` in RLlib’s policy registry.
+- Stores the importable `CCPPOTorchPolicy` class in MAPPO checkpoints.
 - Registers `CustomTorchCCModel` under the name `"centralizedcritic"` 
 in `ModelCatalog`.
 
@@ -100,9 +100,12 @@ and replaces its central value head:
   - For `"avg"`:
     - `n_obs = 2` (self obs + averaged opponents’ obs).
     - `n_acts = 1` (averaged opponents’ actions).
-- Builds `self.central_vf` as:
-  - `SlimFC` -> `SlimFC` MLP with possibly several layers (depending on the 
-  elements in `central_vf_fcnet_hiddens`) and scalar output.
+- Builds one hidden layer per entry in `central_vf_fcnet_hiddens`, in order,
+  followed by a scalar output. An empty list gives a linear value function.
+  For example, `[8, 4]` produces an 8-unit hidden layer and a 4-unit hidden layer.
+  Older multi-layer policy checkpoints can contain one fewer hidden layer than
+  their configuration records. Restoring a matching checkpoint retains the
+  trained layout and optimizer state.
 - In `central_value_function`, concatenates:
   - `obs` (self),
   - `opponent_obs` (aggregated opponents’ obs),
@@ -110,9 +113,27 @@ and replaces its central value head:
 
   into a single feature vector and feeds it to `self.central_vf`.
 
-The policy and model must see consistent shapes; this is ensured by using the 
-same `mode` and `n_agents` configuration in both places via 
-`custom_model_config`.
+With one policy per agent, `concat` supports different observation and action
+widths, including dictionary actions with RLlib `Simplex` components. For
+mixed widths, MAPPO concatenates opponents in agent ID order and saves the
+input dimensions in each policy checkpoint. Use `avg` when the opponents of
+each agent have matching feature widths and corresponding features.
+
+Some older standalone policy checkpoints stored the bare name
+`CCPPOTorchPolicy` in place of an importable class. For a trusted
+cloudpickle checkpoint with that name, restore and export a copy once:
+
+```python
+from ray import cloudpickle
+from ray.rllib.policy import Policy
+from RL4CC.algorithms.mappo import CCPPOTorchPolicy
+
+with open("old-policy/policy_state.pkl", "rb") as stream:
+    state = cloudpickle.load(stream)
+assert state["policy_spec"]["policy_class"] == "CCPPOTorchPolicy"
+state["policy_spec"]["policy_class"] = CCPPOTorchPolicy
+Policy.from_state(state).export_checkpoint("restored-policy")
+```
 
 Example of configuration:
 

@@ -1,10 +1,10 @@
 {
   "num_tune_trials": 10,
-  "metric": "episode_reward_mean",
+  "metric": "env_runners/episode_reward_mean",
   "mode": "max",
   "search_algorithm": {
       "hyperopt_search": {
-        "metric": "episode_reward_mean",
+        "metric": "env_runners/episode_reward_mean",
         "mode": "max"
       }
     },

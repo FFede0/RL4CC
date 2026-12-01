@@ -25,6 +25,7 @@ from ray.rllib.policy.sample_batch import (
 )
 from ray.rllib.algorithms.algorithm import Algorithm as RayAlgorithm
 from ray.rllib.algorithms import AlgorithmConfig
+from ray.tune import logger as tune_logger
 import cloudpickle
 import json
 import os
@@ -44,6 +45,7 @@ class Algorithm:
       logger: Logger = Logger(name="RL4CC-Algorithm")
     ):
     self.logger = logger
+    self._result_logger = None
     self.algo_config_generator = ACGfactory.create(
       algo_name, logger = self.logger
     )
@@ -74,18 +76,26 @@ class Algorithm:
     """
     if algo_config is not None:
       self.algo_config = algo_config
-    self.algo = self.algo_config.build()
-    self.logdir = self.algo.logdir
+    if hasattr(self.algo_config, "build_algo"):
+      self.algo = self.algo_config.build_algo()
+    else:
+      self.algo = self.algo_config.build()
+    self._set_logdir()
     self.logger.warn(
       f"`Algorithm` created; output directory: {self.logdir}"
     )
   
+  def is_multi_agent(self) -> bool:
+    # Ray changed this method to a property.
+    value = self.algo_config.is_multi_agent
+    return value() if callable(value) else value
+
   def compute_single_action(self, obs, explore: bool = False):
     """
     Compute a single action from agent(s) that received an observation
     """
     action = None
-    if isinstance(obs, dict):
+    if isinstance(obs, dict) and self.is_multi_agent():
       action = {}
       for agent in obs:
         action[agent] = self.get_policy(agent).compute_single_action(
@@ -145,16 +155,30 @@ class Algorithm:
         policies_to_train = policies_to_train
       )
     self.algo_config = self.algo.config
-    self.logdir = self.algo.logdir
+    self._set_logdir()
     self.logger.warn(
       f"Algorithm restored from checkpoint; output directory: {self.logdir}"
     )
   
+  def _set_logdir(self):
+    self.logdir = self.algo.logdir
+    if not hasattr(tune_logger, "UnifiedLogger"):
+      options = self.algo.config.get("logger_config") or {}
+      self.logdir = options.get("logdir") or self.logdir
+
   def train(self) -> dict:
     """
     Perform one training iteration
     """
-    return self.algo.train()
+    if self._result_logger is None and not hasattr(tune_logger, "UnifiedLogger"):
+      # Recent Ray delegates result files to Tune. Standalone inference needs none.
+      from RL4CC.log_and_report.standalone_logger import make_result_logger
+      os.makedirs(self.logdir, exist_ok=True)
+      self._result_logger = make_result_logger(self.algo.config, self.logdir)
+    result = self.algo.train()
+    if self._result_logger is not None:
+      self._result_logger.on_result(result)
+    return result
   
   def evaluate(self) -> dict:
     """
@@ -166,7 +190,11 @@ class Algorithm:
     """
     Releases all resources used by this trainable
     """
-    self.algo.stop()
+    try:
+      self.algo.stop()
+    finally:
+      if self._result_logger is not None:
+        self._result_logger.close()
   
   def last_iteration(self) -> int:
     return self.algo.iteration
@@ -179,7 +207,7 @@ class Algorithm:
     Ray RLLib implementation of `algo.save()`
     """
     checkpoint_dir = path if path is not None else os.path.join(
-      self.algo.logdir, f"checkpoints/{self.last_iteration()}"
+      self.logdir, f"checkpoints/{self.last_iteration()}"
     )
     last_checkpoint_dir = None
     # automatic checkpoint
@@ -242,19 +270,7 @@ class Algorithm:
     with open(checkpoint_file, "rb") as f:
       self.logger.log(f"Loading algorithm state from: {checkpoint_file}", 1)
       algo_state = cloudpickle.load(f)
-    algo_cls = algo_state["algorithm_class"]
-    state = algo_state["state"]
-    # -- get configuration
-    config = algo_state["config"]
-    config["create_env_on_driver"] = False
-    config["disable_env_checking"] = True
-    config.pop("framework")
-    # create algorithm
-    self.algo = algo_cls(config = config)
-    # setup all algorithm components (including replay buffer)
-    self.algo.setup(config = config)
-    # -- state
-    self.algo.__setstate__(state)
+    self.algo = RayAlgorithm.from_state(algo_state["state"])
     # -- policy target (if any)
     for agent in self.algo.config.policies:
       try:

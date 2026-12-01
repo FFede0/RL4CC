@@ -18,6 +18,7 @@ from RL4CC.utilities.common import not_defined
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from ray.rllib.algorithms import AlgorithmConfig
+from ray.rllib.utils.serialization import serialize_type
 from ray.tune.registry import get_trainable_cls
 from ray.tune.search.sample import Domain
 from abc import ABC, abstractmethod
@@ -29,6 +30,23 @@ import json
 
 
 class AlgoConfigGenerator(ABC):
+  # RLlib renamed these settings when it introduced the new API stack.
+  _ray_key_aliases = {
+    "num_workers": "num_env_runners",
+    "num_rollout_workers": "num_env_runners",
+    "evaluation_num_workers": "evaluation_num_env_runners",
+    "num_envs_per_worker": "num_envs_per_env_runner",
+    "num_cpus_per_worker": "num_cpus_per_env_runner",
+    "num_gpus_per_worker": "num_gpus_per_env_runner",
+    "custom_resources_per_worker": "custom_resources_per_env_runner",
+    "num_cpus_for_local_worker": "num_cpus_for_main_process",
+    "num_learner_workers": "num_learners",
+    "num_cpus_per_learner_worker": "num_cpus_per_learner",
+    "num_gpus_per_learner_worker": "num_gpus_per_learner",
+    "validate_workers_after_construction": "validate_env_runners_after_construction",
+    "sgd_minibatch_size": "minibatch_size",
+    "num_sgd_iter": "num_epochs",
+  }
   ParameterDomain = namedtuple("ParameterDomain", "value lower upper")
   def __init__(
       self, logger: Logger = Logger(name="RL4CC-AlgoConfigGenerator")
@@ -64,6 +82,11 @@ class AlgoConfigGenerator(ABC):
       ("num_cpus_master",  "resources", "not_tunable"),
       ("evaluation_duration_per_worker", "evaluation", "not_tunable")
     ]
+
+  def _ray_key(self, key):
+    if hasattr(self.base_algo_config, "api_stack"):
+      return self._ray_key_aliases.get(key, key)
+    return key
 
   def save_algo_methods_dict(self):
     """
@@ -221,6 +244,17 @@ class AlgoConfigGenerator(ABC):
             all_params.update({key: value})
         else:
           all_params.update({key: value})
+    if hasattr(self.base_algo_config, "api_stack"):
+      # RL4CC's policies, models and callbacks use RLlib's Policy/ModelV2 stack.
+      all_params.setdefault(
+        "enable_rl_module_and_learner", all_params.get("enable_env_runner_and_connector_v2", False)
+      )
+      policy_params = all_params.get("multiagent_policies_config") or {}
+      for params in [all_params, *policy_params.values()]:
+        if isinstance(params, dict):
+          for old, new in self._ray_key_aliases.items():
+            if old in params:
+              params.setdefault(new, params.pop(old))
     # manage "special" keys
     self.update_special_keys(
       all_params, env_config, exp_logdir, eval_interval
@@ -261,18 +295,11 @@ class AlgoConfigGenerator(ABC):
       self.convert_resources_parameters(all_params)
       self.convert_training_parameters(all_params)
       # -- for multi-agent policies config
-      if "multiagent_policies_config" in all_params:
-        for agent in all_params["multiagent_policies_config"]:
-          self.convert_rollout_parameters(
-            all_params["multiagent_policies_config"][agent], 
-            env_config
-          )
-          self.convert_resources_parameters(
-            all_params["multiagent_policies_config"][agent]
-          )
-          self.convert_training_parameters(
-            all_params["multiagent_policies_config"][agent]
-          )
+      for agent, params in (all_params.get("multiagent_policies_config") or {}).items():
+        if agent != "policies_to_train" and params is not None:
+          self.convert_rollout_parameters(params, env_config)
+          self.convert_resources_parameters(params)
+          self.convert_training_parameters(params)
     # process the evaluation interval
     self.convert_evaluation_parameters(all_params, env_config, eval_interval)
     # manage the debugging configuration, creating the experiment logdir 
@@ -298,6 +325,7 @@ class AlgoConfigGenerator(ABC):
     # check if the user is setting any protected key
     using_protected_keys = False
     for pk,_ in self._protected_keys:
+      pk = self._ray_key(pk)
       if pk in all_params:
         # prevent the user from improperly setting the environment config
         if pk == "env" or pk == "env_config":
@@ -378,11 +406,11 @@ class AlgoConfigGenerator(ABC):
     if unit != "timesteps" and unit != "episodes":
       raise ValueError(f"ERROR: invalid `evaluation_duration_unit` {unit}")
     # duration
+    eval_workers = self._ray_key("evaluation_num_workers")
     num_workers = max(
       1,
       all_params.get(
-        "evaluation_num_workers", 
-        self.base_algo_config["evaluation_num_workers"]
+        eval_workers, self.base_algo_config[eval_workers]
       )
     )
     duration = all_params.get(
@@ -408,9 +436,9 @@ class AlgoConfigGenerator(ABC):
         env_config, all_params["evaluation_config"]
       )
     # warn about potential issue with `evaluation_num_workers`
-    if "evaluation_num_workers" in all_params:
+    if eval_workers in all_params:
       self.logger.warn(
-        "setting `evaluation_num_workers` may result in an inconsistent "
+        f"setting `{eval_workers}` may result in an inconsistent "
         f"number of evaluation {unit}. It is recommended to avoid defining "
         "the number of workers and let Ray sort it out. See "
         "ray_issues_to_track.md for details"
@@ -424,7 +452,7 @@ class AlgoConfigGenerator(ABC):
     # master CPUs
     if "num_cpus_master" in all_params:
       num_cpus = all_params.pop("num_cpus_master")
-      all_params["num_cpus_for_local_worker"] = num_cpus
+      all_params[self._ray_key("num_cpus_for_local_worker")] = num_cpus
     # master GPUs
     if "num_gpus_master" in all_params:
       num_gpus = all_params.pop("num_gpus_master")
@@ -557,6 +585,8 @@ class AlgoConfigGenerator(ABC):
       return {k: self.replace_tune_objects(v) for k, v in config.items()}
     elif isinstance(config, list):
       return [self.replace_tune_objects(v) for v in config]
+    elif isinstance(config, type):
+      return serialize_type(config)
     elif self.is_tuned(config):
       # Return the string representation of the tune object
       domain = config.domain_str

@@ -18,9 +18,10 @@ def main():
   logger.breakline()
   if num_passed_tests < total_num_tests:
     logger.warn(f"ONLY {num_passed_tests}/{total_num_tests} TEST PASSED")
-  else:
-    logger.log(f"{num_passed_tests}/{total_num_tests} TEST PASSED")
+    return 1
+  logger.log(f"{num_passed_tests}/{total_num_tests} TEST PASSED")
+  return 0
 
 
 if __name__ == "__main__":
-  main()
+  raise SystemExit(main())

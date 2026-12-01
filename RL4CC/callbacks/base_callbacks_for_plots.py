@@ -15,7 +15,8 @@ limitations under the License.
 """
 from RL4CC.callbacks.base_callbacks import BaseCallbacks
 
-from ray.rllib.evaluation import Episode, RolloutWorker
+from ray.rllib.evaluation import RolloutWorker
+from ray.rllib.evaluation.episode_v2 import EpisodeV2
 from ray.rllib.policy.sample_batch import SampleBatch
 from ray.rllib.policy import Policy
 from ray.rllib.env import BaseEnv
@@ -31,7 +32,6 @@ class BaseCallbacksForPlots(BaseCallbacks):
     self.RELEVANT_KEYS = [
       "current_time"
     ]
-    self.iteration_id = 0
     self.step_id = 0
 
   def on_episode_start(
@@ -40,7 +40,7 @@ class BaseCallbacksForPlots(BaseCallbacks):
       worker: RolloutWorker,
       base_env: BaseEnv,
       policies: Dict[str, Policy],
-      episode: Episode,
+      episode: EpisodeV2,
       env_index: int,
       **kwargs,
     ):
@@ -58,7 +58,7 @@ class BaseCallbacksForPlots(BaseCallbacks):
       worker: RolloutWorker,
       base_env: BaseEnv,
       policies: Dict[str, Policy],
-      episode: Episode,
+      episode: EpisodeV2,
       env_index: int,
       **kwargs,
     ):
@@ -90,7 +90,7 @@ class BaseCallbacksForPlots(BaseCallbacks):
       worker: RolloutWorker,
       base_env: BaseEnv,
       policies: Dict[str, Policy],
-      episode: Episode,
+      episode: EpisodeV2,
       env_index: int,
       **kwargs,
     ):
@@ -127,33 +127,18 @@ class BaseCallbacksForPlots(BaseCallbacks):
     pass
 
   def on_train_result(self, *, algorithm, result: dict, **kwargs):
-    custom_metrics = []
-    if (
-      "env_runners" in result.keys() and 
-        "custom_metrics" in result["env_runners"].keys()
-    ):
-      custom_metrics = result["env_runners"]["custom_metrics"]
-    elif (
-        "custom_metrics" in result.keys() and 
-          len(result["custom_metrics"].keys()) > 0
-    ):
-      custom_metrics = result["custom_metrics"]
-    else:
+    metrics = result.get("env_runners", {}).get("custom_metrics", result.get("custom_metrics", {}))
+    samples = {key: metrics[key] for key in self.RELEVANT_KEYS if key in metrics}
+    if not samples or not all(len(values) for values in samples.values()):
       result["callback_ok"] = False
-      return    
-    first_key = list(custom_metrics.keys())[0]
-    random_index = np.random.randint(0, len(custom_metrics[first_key]))   
-    random_custom_metrics = {}
-    for key in self.RELEVANT_KEYS:
-      if key in custom_metrics:
-        random_custom_metrics[key] = custom_metrics[key][random_index]  
-    simulation_folder = algorithm.config["logger_config"]["logdir"] 
-    it_id = self.iteration_id 
-    os.makedirs(f"{simulation_folder}/custom_metrics", exist_ok = True)
-    filename = f"{simulation_folder}/custom_metrics/iteration_{it_id}.json" 
-    with open(filename, "w+") as f:
-      f.write(json.dumps(random_custom_metrics, indent=2))    
-    self.iteration_id += 1  
+      return
+    index = np.random.randint(min(map(len, samples.values())))
+    random_custom_metrics = {key: values[index] for key, values in samples.items()}
+    options = algorithm.config.get("logger_config") or {}
+    folder = os.path.join(options.get("logdir") or algorithm.logdir, "custom_metrics")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"iteration_{algorithm.iteration - 1}.json"), "w") as f:
+      json.dump(random_custom_metrics, f, indent=2)
     # you can mutate the result dict to add new fields to return
     result["callback_ok"] = True  
   
@@ -172,7 +157,7 @@ class BaseCallbacksForPlots(BaseCallbacks):
       self,
       *,
       worker: RolloutWorker,
-      episode: Episode,
+      episode: EpisodeV2,
       agent_id: str,
       policy_id: str,
       policies: Dict[str, Policy],

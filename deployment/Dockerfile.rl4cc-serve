@@ -6,9 +6,9 @@ FROM python:3.12.3-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 # -- RL4CC installation
-ENV RL4CC_URL=https://github.com/FFede0/RL4CC.git
-ENV RL4CC_RAW_URL=https://raw.githubusercontent.com/FFede0/RL4CC
-ENV RL4CC_TAG=test_ray2.40.0
+ARG RL4CC_URL=https://github.com/FFede0/RL4CC.git
+ARG RL4CC_TAG=main
+ARG RAY_VERSION=2.60.1
 # -- runtime configuration
 ENV CHECKPOINT_DIR=/app/checkpoints
 ENV CONFIGURATION_FILE=/app/config/config.json
@@ -23,7 +23,6 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     gcc \
     g++ \
-    curl \
     git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -43,7 +42,7 @@ WORKDIR /app
 RUN pip install --upgrade pip
 RUN pip install --no-cache-dir \
     numpy==2.3.0 \
-    ray[rllib]==2.40.0 \
+    "ray[rllib]==${RAY_VERSION}" \
     pandas \
     fastapi \
     uvicorn \
@@ -54,10 +53,11 @@ RUN pip install --no-cache-dir \
 # ------------------------------------------------------------------
 # Install RL4CC from Git
 # ------------------------------------------------------------------
-RUN pip install git+${RL4CC_URL}@${RL4CC_TAG}
-RUN curl -L \
-    ${RL4CC_RAW_URL}/${RL4CC_TAG}/deployment/rl4cc-serve.sh \
-    -o /app/rl4cc-serve.sh
+RUN git clone "${RL4CC_URL}" /tmp/rl4cc \
+    && git -C /tmp/rl4cc checkout "${RL4CC_TAG}" \
+    && pip install --no-cache-dir /tmp/rl4cc \
+    && cp /tmp/rl4cc/deployment/rl4cc-serve.sh /app/rl4cc-serve.sh \
+    && rm -rf /tmp/rl4cc
 
 # ------------------------------------------------------------------
 # Create directories expected by env variables

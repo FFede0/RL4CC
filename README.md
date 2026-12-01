@@ -4,7 +4,7 @@
 
 The **R**einforcement **L**earning for the **C**omputing **C**ontinuum library
 provides a common interface to define environments and RL algorithms based
-on the [Ray RLLib](https://docs.ray.io/en/releases-2.20.0/rllib/index.html) library[^1].
+on the [Ray RLLib](https://docs.ray.io/en/releases-2.60.1/rllib/index.html) library[^1].
 
 It includes the following components:
 
@@ -99,11 +99,13 @@ to install RL4CC as a package.
 Now by checking the installed packages with `pip3 freeze`, you will notice that 
 RL4CC is among the dependencies. 
 
-> [!NOTE]
-> To download and install the RL4CC library using `pip`, add to your 
-> requirements file `git+https://github.com/FFede0/RL4CC.git` (or 
-> `git+https://github.com/FFede0/RL4CC.git@test_ray2.40.0` to install a 
-> specific branch version).
+To pin RL4CC in a requirements file, use
+`git+https://github.com/FFede0/RL4CC.git@<commit>`.
+
+For Ray 2.60.1, install `ray[rllib]==2.60.1` and PyTorch in the same
+environment. RL4CC uses RLlib's Policy/ModelV2 stack for its training
+experiments, custom models and MAPPO centralized critic. Existing experiment
+JSON files can keep worker settings such as `num_rollout_workers`.
 
 ## How to start a training experiment
 
@@ -432,15 +434,21 @@ information are provided below)
 
 ```
 curl -L \
-  https://raw.githubusercontent.com/FFede0/RL4CC/test_ray2.40.0/deployment/Dockerfile.rl4cc-serve \
+  https://raw.githubusercontent.com/FFede0/RL4CC/main/deployment/Dockerfile.rl4cc-serve \
   -o Dockerfile
 ```
 
 3. build the image:
 
 ```
-docker build -t rl4cc/serve:26.03.27 .
+docker build -t rl4cc/serve:local .
 ```
+
+The image defaults to Ray 2.60.1 and the RL4CC `main` branch. To reproduce
+a training environment, pass its versions to `docker build` with
+`--build-arg RAY_VERSION=<version> --build-arg RL4CC_TAG=<commit>`. For a
+fork, also pass `--build-arg RL4CC_URL=<git-url>`. Include the training
+backend (for example, `torch`) in the application's `requirements.txt`.
 
 4. run the container:
 
@@ -453,15 +461,15 @@ docker run \
   --name agentserver \
   --rm \
   -p 8000:8000 \
-  -v ${CHECKPOINT_DIR}:/app/models/checkpoint \
+  -v ${CHECKPOINT_DIR}:/app/checkpoints \
   -v ${CONFIGURATION_FILE}:/app/config/config.json \
   --shm-size=1g \
-  rl4cc/serve:26.03.27
+  rl4cc/serve:local
 ```
 
 The service requires the following environment variables:
 - `CHECKPOINT_DIR`: path to the trained model checkpoint; by default, it is 
-set to `/app/models/checkpoint`, but it can be overwritten by adding 
+set to `/app/checkpoints`, but it can be overwritten by adding
 `-e CHECKPOINT_DIR=some_other_path` to the `docker run` command (**note:** 
 in this case, the destination folder when mounting the volume should be 
 updated accordingly)
@@ -617,6 +625,6 @@ Regression tests for algorithm generators and training experiments with Ray
 versions 2.8.1, 2.10.0 and 2.20.0 are available among the 
 [utilities](RL4CC/utilities/regression_tests/README.md). 
 
-[^1] The RL4CC library has been developed and tested considering Ray RLLib 
-versions up to 2.20.0. Carefully select an appropriate version of the 
-official Ray documentation when looking for additional information.
+[^1]: The historical regression fixtures cover Ray 2.8.1, 2.10.0 and 2.20.0.
+    The PyTorch compatibility tests also cover the Policy stack on Ray 2.40.0
+    and 2.60.1. See the [regression test instructions](RL4CC/utilities/regression_tests/README.md).
