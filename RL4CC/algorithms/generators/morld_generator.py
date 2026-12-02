@@ -17,6 +17,7 @@ from RL4CC.utilities.generators import _compute_num_steps_per_episode
 from RL4CC.algorithms.generators import MORLAlgorithmGenerator
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
+from morl_baselines.common.evaluation import seed_everything
 from morl_baselines.multi_policy.morld.morld import MORLD
 from morl_baselines.single_policy.esr.eupg import EUPG
 from morl_baselines.single_policy.ser.mosac_continuous_action import MOSAC
@@ -39,6 +40,12 @@ class RL4CCMORLD(MORLD):
   def __init__(self, env, eval_env = None, greedy_eval: bool = True, **kwargs):
     # `get_config` is called by the parent constructor
     self.greedy_eval = greedy_eval
+    # MORL-Baselines seeds only its own numpy generators: torch (network
+    # initialization and action sampling) and the action space (random
+    # actions before learning starts) must be seeded explicitly
+    seed = kwargs.get("seed", 42)
+    seed_everything(seed)
+    env.action_space.seed(seed)
     super().__init__(env, **kwargs)
     self.eval_env = eval_env
     # EUPG scalarizes batches of rewards with its own weights
