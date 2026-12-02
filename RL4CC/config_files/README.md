@@ -392,32 +392,49 @@ when adding or changing such parameters.
 ##### MORL/D
 
 `MORLD` trains a population of single-objective policies, one per weight
-vector, and uses `MOSACDiscrete` as underlying policy when the action space is
-discrete. The `rollouts`, `evaluation`, and `training` sections are organized as
-for Envelope Q-Learning, with the following differences:
+vector. The underlying learner is selected with `training.policy_name`:
+`MOSAC` (continuous actions), `MOSACDiscrete` (discrete actions) or `EUPG`.
+If `policy_name` is not specified, `MOSACDiscrete` is used when the action
+space is discrete and `MOSAC` otherwise. The `rollouts`, `evaluation`, and
+`training` sections are organized as for Envelope Q-Learning, with the
+following differences:
 
-- `training.lr` becomes both `policy_args.policy_lr` and `policy_args.q_lr`.
-- `training.hiddens`, `training.batch_size`, and `training.tau` are passed to
-  the underlying policy (`policy_args.net_arch`, `policy_args.batch_size`, and
-  `policy_args.tau`).
-- `training.target_network_update_freq` becomes
-  `policy_args.target_net_freq`.
-- `training.num_steps_sampled_before_learning_starts` becomes
-  `policy_args.learning_starts`.
-- `training.replay_buffer_config.capacity` becomes `policy_args.buffer_size`.
-- `training.grad_clip` and `training.num_train_batches` are not supported by
-  `MOSACDiscrete` and are therefore ignored.
+- the RL4CC training keys are translated into the learner arguments
+  (`policy_args`):
+
+  | RL4CC key | `MOSAC` / `MOSACDiscrete` | `EUPG` |
+  | --- | --- | --- |
+  | `training.lr` | `policy_lr`, `q_lr` | `learning_rate` |
+  | `training.hiddens` | `net_arch` | `net_arch` |
+  | `training.batch_size` | `batch_size` | ignored |
+  | `training.tau` | `tau` | ignored |
+  | `training.target_network_update_freq` | `target_net_freq` | ignored |
+  | `training.num_steps_sampled_before_learning_starts` | `learning_starts` | ignored |
+  | `training.replay_buffer_config.capacity` | `buffer_size` | `buffer_size` |
+
+  A key supported only by another learner is ignored with a warning.
+- other learner arguments can be given directly in `training.policy_args`;
+  they are merged with the translated ones.
+- `training.grad_clip` and `training.num_train_batches` are not passed to
+  MORL/D and are therefore ignored.
 - the `exploration` section is ignored, since MORL/D relies on the exploration
-  strategy of the underlying policy.
+  strategy of the underlying learner.
+- `training.greedy_eval` (default `true`) makes evaluation deterministic: the
+  most likely action of each learner is used instead of a sampled one.
+- with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
+  are conditioned on the reward accrued during the episode; in this mode the
+  Pareto front is evaluated, but `act` and `max_action` are not supported.
 
 MORL/D-specific parameters (e.g., `pop_size`, `exchange_every`,
 `neighborhood_size`, `scalarization_method`, `weight_init_method`,
-`weight_adaptation_method`, `shared_buffer`, `sharing_mechanism`) can be
+`weight_adaptation_method`, `shared_buffer`, `sharing_mechanism`,
+`update_passes`) can be
 specified in the `training` section with the names expected by
 MORL-Baselines. Consult the
 [MORL/D documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/morld/)
 for their meaning. A working example is available in
-[`regression_tests/MORLDtraining`](regression_tests/MORLDtraining/learner_config.json).
+[`regression_tests/MORLDtraining`](regression_tests/MORLDtraining/learner_config.json)
+(generator test in [`regression_tests/MORLDgenerator`](regression_tests/MORLDgenerator/learner_config.json)).
 
 > [!WARNING]
 > The current MORL-Baselines integration supports only one rollout worker and
