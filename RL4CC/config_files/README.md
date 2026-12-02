@@ -117,7 +117,7 @@ The `learner_config` file contains the parameters used to initialize the
 learning algorithm. RL4CC supports two algorithm backends:
 
 - **Ray RLlib**, used by algorithms such as `PPO`, `DQN`, `SAC`, and `MAPPO`;
-- **MORL-Baselines**, currently used by `EnvelopeQLearning`.
+- **MORL-Baselines**, currently used by `EnvelopeQLearning` and `MORLD`.
 
 The backend is selected automatically from the algorithm registered in
 [`AGfactory`](../algorithms/generators_factory.py). Therefore, the
@@ -314,7 +314,8 @@ MAPPO. It is registered in RL4CC as `centralizedcritic`; see the
 
 For a MORL-Baselines algorithm, RL4CC instantiates the algorithm directly
 through its MORL-specific generator. The current integration registers
-`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm.
+`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm,
+and `MORLD`, implemented using MORL-Baselines' `MORLD` algorithm.
 
 MORL-Baselines follows the
 [MO-Gymnasium API](https://github.com/Farama-Foundation/MO-Gymnasium) and
@@ -387,6 +388,36 @@ to the `Envelope` implementation using the parameter names expected by
 MORL-Baselines. Consult the
 [Envelope Q-Learning documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/envelope/)
 when adding or changing such parameters.
+
+##### MORL/D
+
+`MORLD` trains a population of single-objective policies, one per weight
+vector, and uses `MOSACDiscrete` as underlying policy when the action space is
+discrete. The `rollouts`, `evaluation`, and `training` sections are organized as
+for Envelope Q-Learning, with the following differences:
+
+- `training.lr` becomes both `policy_args.policy_lr` and `policy_args.q_lr`.
+- `training.hiddens`, `training.batch_size`, and `training.tau` are passed to
+  the underlying policy (`policy_args.net_arch`, `policy_args.batch_size`, and
+  `policy_args.tau`).
+- `training.target_network_update_freq` becomes
+  `policy_args.target_net_freq`.
+- `training.num_steps_sampled_before_learning_starts` becomes
+  `policy_args.learning_starts`.
+- `training.replay_buffer_config.capacity` becomes `policy_args.buffer_size`.
+- `training.grad_clip` and `training.num_train_batches` are not supported by
+  `MOSACDiscrete` and are therefore ignored.
+- the `exploration` section is ignored, since MORL/D relies on the exploration
+  strategy of the underlying policy.
+
+MORL/D-specific parameters (e.g., `pop_size`, `exchange_every`,
+`neighborhood_size`, `scalarization_method`, `weight_init_method`,
+`weight_adaptation_method`, `shared_buffer`, `sharing_mechanism`) can be
+specified in the `training` section with the names expected by
+MORL-Baselines. Consult the
+[MORL/D documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/morld/)
+for their meaning. A working example is available in
+[`regression_tests/MORLDtraining`](regression_tests/MORLDtraining/learner_config.json).
 
 > [!WARNING]
 > The current MORL-Baselines integration supports only one rollout worker and
