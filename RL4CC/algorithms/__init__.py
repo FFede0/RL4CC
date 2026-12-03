@@ -20,3 +20,9 @@ try:
   POLICIES["CCPPOTorchPolicy"] = RL4CC.models.centralized_critic_model.CCPPOTorchPolicy
 except ImportError:
   pass
+
+# Ray RLlib learners as MORL/D population members
+try:
+  import RL4CC.algorithms.morld_ray_policy
+except ImportError:
+  pass

@@ -305,6 +305,9 @@ class MORLDGenerator(MORLAlgorithmGenerator):
         "capacity": ["buffer_size"]
       }
     }
+    # single-objective Ray RLlib learners, configured by the corresponding
+    # RL4CC generators on the scalarized rewards
+    self._ray_learners = ["DQN", "PPO", "SAC"]
     # generate default algorithm configuration
     self.generate_default_config()
 
@@ -363,8 +366,11 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     """
     # MORL/D relies on the exploration strategy of the underlying
     # single-objective policies (e.g., entropy regularization in MOSAC,
-    # stochastic policy in EUPG)
-    all_params.pop("exploration", {})
+    # stochastic policy in EUPG); Ray learners receive the exploration
+    # parameters unchanged
+    exploration = all_params.pop("exploration", {})
+    if self._policy_name(all_params) in self._ray_learners:
+      self._ray_learner_config(all_params)["exploration"] = exploration
 
   def convert_rollout_parameters(self, all_params: dict, env_config: dict):
     """
@@ -393,11 +399,12 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     Defines the appropriate parameters related to the definition and
     behavior of the policy training algorithm, according to the provided keys
     """
+    policy_name = self._policy_name(all_params)
+    if policy_name in self._ray_learners:
+      self._convert_ray_training_parameters(all_params)
+      return
     training_params = all_params.pop("training", {})
     # learner-specific keys (MOSAC is the default MORL/D learner)
-    policy_name = training_params.get(
-      "policy_name", all_params.get("policy_name", "MOSAC")
-    )
     if policy_name not in self._policy_keys:
       raise ValueError(f"Unsupported `policy_name`: {policy_name}")
     policy_keys = self._policy_keys[policy_name]
@@ -428,6 +435,52 @@ class MORLDGenerator(MORLAlgorithmGenerator):
         else:
           all_params[k] = v
 
+  def _convert_ray_training_parameters(self, all_params: dict):
+    """
+    Defines the MORL/D parameters and the configuration of the Ray learners,
+    which receive all the training keys not related to MORL/D
+    """
+    training_params = all_params.pop("training", {})
+    ray_training = {}
+    for k, v in training_params.items():
+      if k == "policy_args":
+        learner_config = v.pop("learner_config", {})
+        all_params.setdefault("policy_args", {}).update(v)
+        for section, params in learner_config.items():
+          self._ray_learner_config(all_params).setdefault(
+            section, {}
+          ).update(params)
+      elif k in self._algo_init_keys:
+        all_params[k] = v
+      elif k == "ref_point":
+        all_params["ref_point"] = np.array(v)
+      else:
+        ray_training[k] = v
+    # keys explicitly defined in `policy_args` have priority
+    learner_training = self._ray_learner_config(all_params).setdefault(
+      "training", {}
+    )
+    for k, v in ray_training.items():
+      learner_training.setdefault(k, v)
+    # the reward vector is scalarized inside the learner environment, and
+    # experience cannot be shared among Ray learners
+    if all_params.get("scalarization_method", "ws") != "ws":
+      raise ValueError("Ray learners support only `scalarization_method = ws`")
+    if all_params.get("shared_buffer", False):
+      raise ValueError("Ray learners do not support `shared_buffer`")
+    if all_params.get("evaluation_mode", "ser") != "ser":
+      raise ValueError("Ray learners support only `evaluation_mode = ser`")
+
+  def _policy_name(self, all_params: dict) -> str:
+    return all_params.get("training", {}).get(
+      "policy_name", all_params.get("policy_name", "MOSAC")
+    )
+
+  def _ray_learner_config(self, all_params: dict) -> dict:
+    return all_params.setdefault("policy_args", {}).setdefault(
+      "learner_config", {}
+    )
+
   def generate(
       self,
       env_config: dict,
@@ -456,6 +509,9 @@ class MORLDGenerator(MORLAlgorithmGenerator):
         env.action_space, Discrete
       ):
       morl_config["policy_name"] = "MOSACDiscrete"
+    # Ray learners build their own (scalarized) copy of the environment
+    if morl_config.get("policy_name") in self._ray_learners:
+      morl_config["policy_args"]["env_config"] = deepcopy(env_config)
     # generate algorithm
     expname = self.algo if exp_logdir is None else os.path.basename(exp_logdir)
     algo = RL4CCMORLD(

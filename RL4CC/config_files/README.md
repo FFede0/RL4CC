@@ -418,12 +418,35 @@ following differences:
 - `training.grad_clip` and `training.num_train_batches` are not passed to
   MORL/D and are therefore ignored.
 - the `exploration` section is ignored, since MORL/D relies on the exploration
-  strategy of the underlying learner.
+  strategy of the underlying learner (except for the Ray RLlib learners
+  described below).
 - `training.greedy_eval` (default `true`) makes evaluation deterministic: the
   most likely action of each learner is used instead of a sampled one.
 - with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
   are conditioned on the reward accrued during the episode; in this mode the
   Pareto front is evaluated, but `act` and `max_action` are not supported.
+
+Single-objective Ray RLlib learners can also be used as population members,
+by setting `training.policy_name` to `DQN`, `PPO` or `SAC`. Each member is
+an RLlib algorithm, configured by the corresponding RL4CC generator, that is
+trained on the rewards of the environment scalarized with its weights by a
+weighted sum. In this case:
+
+- the RL4CC training keys (e.g., `lr`, `batch_size`, `num_train_batches`,
+  `hiddens`) are passed to the RL4CC generator of the learner and translated
+  as for the corresponding RLlib algorithm; a learner configuration with
+  `rollouts`, `training` and `exploration` sections can also be given in
+  `training.policy_args.learner_config`, whose values take priority.
+- the `exploration` section is passed to the learner.
+- only `scalarization_method: "ws"` and `evaluation_mode: "ser"` are
+  supported, and `shared_buffer` cannot be used, since each RLlib algorithm
+  keeps its own replay buffer.
+- when weights are adapted (`weight_adaptation_method: "PSA"`), the
+  transitions already stored in a replay buffer keep the reward scalarized
+  with the previous weights.
+
+An example is available in
+[`regression_tests/MORLDRaytraining`](regression_tests/MORLDRaytraining/learner_config.json).
 
 MORL/D-specific parameters (e.g., `pop_size`, `exchange_every`,
 `neighborhood_size`, `scalarization_method`, `weight_init_method`,
