@@ -15,7 +15,7 @@ except ImportError:
   rayver = "2.20.0"   # "default" version to look for expected outputs
 
 
-def get_progress_columns_by_backend(backend: str) -> list:
+def get_progress_columns_by_backend(backend: str, algo: str = None) -> list:
   if backend == "ray":
     return [
       "episode_reward_max",
@@ -27,6 +27,16 @@ def get_progress_columns_by_backend(backend: str) -> list:
       "num_agent_steps_trained",
       "num_env_steps_sampled_this_iter",
       "num_env_steps_trained_this_iter"
+    ]
+  elif backend == "morl" and algo == "MORLD":
+    # the population members log different losses according to the learner
+    return [
+      "global_step",
+      "eval/hypervolume",
+      "eval/eum",
+      "eval/cardinality",
+      "training_iteration",
+      "timesteps_total"
     ]
   elif backend == "morl":
     return [
@@ -60,8 +70,9 @@ def test_training_loop(
   expected_progress = pd.read_csv(expected_out)
   passed = False
   if len(progress) == len(expected_progress):
+    algo = exp.exp_config["algorithm"]
     columns = get_progress_columns_by_backend(
-      AGfactory.get_backend(exp.exp_config["algorithm"])
+      AGfactory.get_backend(algo), algo
     )
     passed = True
     for col in columns:

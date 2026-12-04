@@ -179,6 +179,11 @@ class RayMORLDPolicy(MOPolicy):
     return {"policy_state": policy_state, "weights": self.weights}
 
   def load(self, params: dict, load_replay_buffer: bool = False):
+    # snapshots in the Pareto archive store only the network parameters
+    if self.algo is None:
+      self.policy_state = params["policy_state"]
+      self.weights = np.array(params["weights"], dtype = np.float32)
+      return
     self.algo.get_policy().set_weights(params["policy_state"])
     self.set_weights(params["weights"])
 

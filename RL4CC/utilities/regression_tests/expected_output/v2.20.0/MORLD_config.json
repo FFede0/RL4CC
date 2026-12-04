@@ -1,0 +1,57 @@
+{
+  "morl_init_config": {
+    "env_id": "BaseMultiObjectiveEnvironment",
+    "scalarization_method": "ws",
+    "evaluation_mode": "ser",
+    "gamma": 0.98,
+    "pop_size": 3,
+    "exchange_every": 120,
+    "neighborhood_size": 1,
+    "shared_buffer": false,
+    "update_passes": 10,
+    "transfer": false,
+    "weight_init_method": "uniform",
+    "weight_adapt_method": null,
+    "delta_adapt": null,
+    "project_name": "MORLD",
+    "experiment_name": "MORLD(MOSACDiscrete)",
+    "seed": 42,
+    "log": false,
+    "device": "cpu",
+    "policy_name": "MOSACDiscrete",
+    "greedy_eval": true,
+    "buffer_size": 2000000,
+    "tau": 1,
+    "batch_size": 64,
+    "learning_starts": 100,
+    "net_arch": [
+      256,
+      256
+    ],
+    "policy_lr": 0.0003,
+    "q_lr": 0.0003,
+    "update_frequency": 4,
+    "target_net_freq": 1000,
+    "alpha": 1.0,
+    "autotune": true,
+    "target_entropy_scale": 0.89
+  },
+  "morl_train_config": {
+    "total_timesteps": 360,
+    "ref_point": [
+      1.0
+    ],
+    "evaluation": {
+      "eval_freq": 1800,
+      "evaluation_config": {
+        "env_name": "BaseMultiObjectiveEnvironment",
+        "min_time": 0,
+        "max_time": 3600,
+        "time_step": 10
+      },
+      "num_eval_episodes_for_front": 5,
+      "num_eval_weights_for_front": 100,
+      "num_eval_weights_for_eval": 50
+    }
+  }
+}
