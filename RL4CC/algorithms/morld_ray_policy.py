@@ -146,6 +146,16 @@ class RayMORLDPolicy(MOPolicy):
     """
     return self.algo.compute_single_action(obs, explore = False)
 
+  def policy_eval(self, eval_env, num_episodes: int = 1, **kwargs):
+    """
+    Evaluates the member over `num_episodes` episodes (default: 1, since
+    actions are deterministic and MORL/D already repeats the evaluation
+    `num_eval_episodes_for_front` times)
+    """
+    return super().policy_eval(
+      eval_env, num_episodes = num_episodes, **kwargs
+    )
+
   def set_weights(self, weights: np.ndarray):
     """
     Updates the member weights and the scalarization of the training
