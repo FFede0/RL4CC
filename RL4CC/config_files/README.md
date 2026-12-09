@@ -421,7 +421,18 @@ following differences:
   strategy of the underlying learner (except for the Ray RLlib learners
   described below).
 - `training.greedy_eval` (default `true`) makes evaluation deterministic: the
-  most likely action of each learner is used instead of a sampled one.
+  most likely action of each learner is used instead of a sampled one, both
+  when the population is evaluated to update the Pareto archive and when the
+  trained policies are evaluated.
+- the population is evaluated (and the Pareto archive updated) once at the
+  beginning of training and after each exchange of experience; when a
+  training iteration starts where the previous one ended, the initial
+  evaluation is skipped. The evaluation parameters (e.g.,
+  `num_eval_episodes_for_front`, `known_pareto_front`) are used in this
+  evaluation, while the experiment evaluation uses the policies stored in the
+  Pareto archive.
+- checkpoints also store the number of timesteps performed, so that a
+  restored experiment continues from the same `global_step`.
 - with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
   are conditioned on the reward accrued during the episode; in this mode the
   Pareto front is evaluated, but `act` and `max_action` are not supported.
@@ -440,7 +451,11 @@ weighted sum. In this case:
 - the `exploration` section is passed to the learner.
 - only `scalarization_method: "ws"` and `evaluation_mode: "ser"` are
   supported, and `shared_buffer` cannot be used, since each RLlib algorithm
-  keeps its own replay buffer.
+  keeps its own replay buffer; `"transfer"` cannot be used in
+  `sharing_mechanism`, since the networks cannot be copied among RLlib
+  algorithms.
+- the RLlib algorithms are stopped when the experiment ends, only if `wandb`
+  logging is enabled (`debugging.logger_config.wandb_log`).
 - when weights are adapted (`weight_adaptation_method: "PSA"`), the
   transitions already stored in a replay buffer keep the reward scalarized
   with the previous weights.
