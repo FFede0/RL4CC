@@ -185,8 +185,12 @@ class RayMORLDPolicy(MOPolicy):
   def get_save_dict(self, save_replay_buffer: bool = False) -> dict:
     policy_state = self.__dict__.get("policy_state")
     if policy_state is None:
-      policy_state = self.algo.get_policy().get_weights()
-    return {"policy_state": policy_state, "weights": self.weights}
+      # on CPU, Ray returns arrays sharing memory with the network
+      policy_state = {
+        k: np.array(v, copy = True)
+        for k, v in self.algo.get_policy().get_weights().items()
+      }
+    return {"policy_state": policy_state, "weights": self.weights.copy()}
 
   def load(self, params: dict, load_replay_buffer: bool = False):
     # snapshots in the Pareto archive store only the network parameters
