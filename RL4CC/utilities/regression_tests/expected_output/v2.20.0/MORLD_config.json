@@ -39,7 +39,8 @@
   "morl_train_config": {
     "total_timesteps": 360,
     "ref_point": [
-      1.0
+      -1.0,
+      -1.0
     ],
     "evaluation": {
       "eval_freq": 1800,

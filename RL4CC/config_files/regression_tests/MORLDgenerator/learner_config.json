@@ -10,7 +10,7 @@
     "tau": 1,
     "target_net_update_freq": 1000,
     "num_steps_sampled_before_learning_starts": 100,
-    "ref_point": [1.0],
+    "ref_point": [-1.0, -1.0],
     "pop_size": 3,
     "exchange_every": 120,
     "neighborhood_size": 1,
