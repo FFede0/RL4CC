@@ -201,6 +201,16 @@ class RL4CCMORLD(MORLD):
       return []
     return super()._MORLD__eval_all_policies(*args, **kwargs)
 
+  def _MORLD__select_candidate(self):
+    """
+    Selects the policy to train, shortening the last exchange so that the
+    timesteps performed by `train` do not exceed the given budget
+    """
+    self.exchange_every = min(
+      self.exchange_every, self._target_step - self.global_step
+    )
+    return super()._MORLD__select_candidate()
+
   def train(
       self,
       eval_env = None,
@@ -224,9 +234,12 @@ class RL4CCMORLD(MORLD):
     original_methods = [getattr(o, m) for o, m in closing_methods]
     for o, m in closing_methods:
       setattr(o, m, lambda: None)
+    # the last exchange may be shortened (see `_MORLD__select_candidate`)
+    exchange_every = self.exchange_every
+    self._target_step = self.global_step + total_timesteps
     try:
       super().train(
-        total_timesteps = self.global_step + total_timesteps,
+        total_timesteps = self._target_step,
         eval_env = eval_env,
         ref_point = ref_point,
         known_pareto_front = eval_params.get("known_pareto_front"),
@@ -239,6 +252,7 @@ class RL4CCMORLD(MORLD):
         checkpoints = False
       )
     finally:
+      self.exchange_every = exchange_every
       for (o, m), original in zip(closing_methods, original_methods):
         setattr(o, m, original)
 
@@ -665,6 +679,21 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       experiment_name = expname
     )
     algo.eval_params = deepcopy(all_params.get("evaluation", {}))
+    # Ray learners sample whole batches of experience, so that each exchange
+    # exceeds `exchange_every` if it is not a multiple of the batch size
+    policy_name = morl_config.get("policy_name")
+    if policy_name in self._ray_learners:
+      config = algo.population[0].wrapped.algo.config
+      batch = config.train_batch_size if policy_name == "PPO" else (
+        config.get_rollout_fragment_length() * config.num_envs_per_worker
+      )
+      if algo.exchange_every % batch != 0:
+        self.logger.warn(
+          f"`exchange_every` ({algo.exchange_every}) is not a multiple of "
+          f"the {policy_name} sampling batch ({batch}): each exchange "
+          f"samples {int(np.ceil(algo.exchange_every / batch)) * batch} "
+          "timesteps"
+        )
     return algo, eval_env, all_params
 
   def generate_default_config(self):

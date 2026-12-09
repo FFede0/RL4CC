@@ -431,6 +431,9 @@ following differences:
   `num_eval_episodes_for_front`, `known_pareto_front`) are used in this
   evaluation, while the experiment evaluation uses the policies stored in the
   Pareto archive.
+- each training iteration performs the number of timesteps defined in the
+  `rollouts` section: when it is not a multiple of `exchange_every`, the last
+  exchange of the iteration is shortened.
 - checkpoints also store the number of timesteps performed, so that a
   restored experiment continues from the same `global_step`.
 - with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
@@ -461,6 +464,10 @@ weighted sum. In this case:
 - `weight_adaptation_method: "PSA"` is rejected with the off-policy learners
   (`DQN`, `SAC`), since the transitions already stored in their replay buffer
   keep the reward scalarized with the previous weights.
+- the RLlib algorithms sample whole batches of experience (`PPO` samples
+  `train_batch_size` timesteps at each training step), so that each exchange
+  exceeds `exchange_every` if it is not a multiple of the batch size; a
+  warning is issued in this case.
 - the members are not improved with the experience collected by the others,
   since the replay buffers of the RLlib algorithms are not accessible:
   `update_passes` has no effect, and a warning is issued when it is set.
