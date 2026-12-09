@@ -431,6 +431,15 @@ following differences:
   `num_eval_episodes_for_front`, `known_pareto_front`) are used in this
   evaluation, while the experiment evaluation uses the policies stored in the
   Pareto archive.
+- in this evaluation, each member is evaluated with
+  `evaluation_duration_per_worker` calls (default `5`) to the evaluation
+  method of its learner, each running `evaluation.num_episodes_per_policy_eval`
+  episodes; if this key is not set, the learner default is used (`5` episodes
+  for `MOSAC` and `MOSACDiscrete`, `1` for the Ray RLlib learners), i.e., 25
+  episodes per member with `MOSAC`. The key is ignored with
+  `evaluation_mode: "esr"`. `evaluation.num_eval_weights_for_eval` (default
+  `50`) sets the number of weights used to compute the expected utility of
+  the Pareto archive.
 - each training iteration performs the number of timesteps defined in the
   `rollouts` section: when it is not a multiple of `exchange_every`, the last
   exchange of the iteration is shortened.

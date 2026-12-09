@@ -26,6 +26,7 @@ from morl_baselines.single_policy.ser.mosac_discrete_action import (
 )
 from gymnasium.spaces import Discrete
 from contextlib import contextmanager
+from functools import partial
 from copy import deepcopy
 import numpy as np
 import weakref
@@ -182,14 +183,20 @@ class RL4CCMORLD(MORLD):
     """
     Evaluates a population member with the same action selection used by
     `policy_eval`, so that the Pareto archive stores the returns of the
-    policies as they are executed
+    policies as they are executed; each `policy_eval` call of the learner
+    runs `num_episodes_per_policy_eval` episodes, if specified
     """
     if self.greedy_eval:
       policy.wrapped.eval = self._greedy_action(policy.wrapped)
+    if self._policy_eval_episodes is not None:
+      policy.wrapped.policy_eval = partial(
+        policy.wrapped.policy_eval, num_episodes = self._policy_eval_episodes
+      )
     try:
       return super()._MORLD__eval_policy(policy, *args, **kwargs)
     finally:
       policy.wrapped.__dict__.pop("eval", None)
+      policy.wrapped.__dict__.pop("policy_eval", None)
 
   def _MORLD__eval_all_policies(self, *args, **kwargs):
     """
@@ -224,6 +231,10 @@ class RL4CCMORLD(MORLD):
     """
     eval_env = self.eval_env if eval_env is None else eval_env
     eval_params = kwargs.get("evaluation", self.eval_params)
+    # episodes of each learner evaluation (the learner default if None)
+    self._policy_eval_episodes = eval_params.get(
+      "num_episodes_per_policy_eval"
+    )
     # the population has already been evaluated at the end of the previous
     # iteration (MORL/D evaluates it at the beginning of every `train`)
     self._skip_next_eval = self.global_step > 0
