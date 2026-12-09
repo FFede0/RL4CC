@@ -454,8 +454,10 @@ weighted sum. In this case:
   keeps its own replay buffer; `"transfer"` cannot be used in
   `sharing_mechanism`, since the networks cannot be copied among RLlib
   algorithms.
-- the RLlib algorithms are stopped when the experiment ends, only if `wandb`
-  logging is enabled (`debugging.logger_config.wandb_log`).
+- the RLlib algorithms are stopped when the experiment ends if `wandb`
+  logging is enabled (`debugging.logger_config.wandb_log`); otherwise, they
+  are stopped when the MORL/D algorithm is garbage collected or the process
+  exits.
 - when weights are adapted (`weight_adaptation_method: "PSA"`), the
   transitions already stored in a replay buffer keep the reward scalarized
   with the previous weights.

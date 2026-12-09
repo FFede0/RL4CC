@@ -28,9 +28,20 @@ from gymnasium.spaces import Discrete
 from contextlib import contextmanager
 from copy import deepcopy
 import numpy as np
+import weakref
 import torch
 import wandb
 import os
+
+
+def _stop_policies(policies: list):
+  """
+  Stops the Ray learners among the given (wrapped) policies
+  """
+  for policy in policies:
+    stop = getattr(policy, "stop", None)
+    if stop is not None:
+      stop()
 
 
 class RL4CCMORLD(MORLD):
@@ -49,6 +60,12 @@ class RL4CCMORLD(MORLD):
     env.action_space.seed(seed)
     super().__init__(env, **kwargs)
     self.eval_env = eval_env
+    # the backend calls `close_wandb` only when logging is enabled: otherwise,
+    # the Ray learners are stopped when the algorithm is garbage collected or
+    # the interpreter exits (the finalizer runs at most once)
+    self._stop_learners = weakref.finalize(
+      self, _stop_policies, [p.wrapped for p in self.population]
+    )
     # evaluation parameters used during training (set by the generator,
     # since the backend does not pass them to `train`)
     self.eval_params = {}
@@ -262,10 +279,7 @@ class RL4CCMORLD(MORLD):
     Stops the Ray learners of the population and closes the wandb run (the
     backend calls this method when the experiment ends)
     """
-    for p in self.population:
-      stop = getattr(p.wrapped, "stop", None)
-      if stop is not None:
-        stop()
+    self._stop_learners()
     if self.log:
       super().close_wandb()
 
