@@ -80,10 +80,15 @@ except ImportError as error:
 # MORL-Baselines-based
 try:
   from RL4CC.algorithms.generators import (
-    EnvelopeQLearningGenerator,
-    MORLDGenerator
+    EnvelopeQLearningGenerator
   )
   AGfactory.register("EnvelopeQLearning", EnvelopeQLearningGenerator)
+except ImportError as error:
+  logger.warn(
+    f"Could not register algorithm: {error.msg!r}."
+  )
+try:
+  from RL4CC.algorithms.generators import MORLDGenerator
   AGfactory.register("MORLD", MORLDGenerator)
 except ImportError as error:
   logger.warn(
