@@ -561,6 +561,9 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       raise ValueError("Ray learners do not support `shared_buffer`")
     if all_params.get("evaluation_mode", "ser") != "ser":
       raise ValueError("Ray learners support only `evaluation_mode = ser`")
+    # policy networks cannot be copied among Ray learners
+    if "transfer" in all_params.get("sharing_mechanism", []):
+      raise ValueError("Ray learners do not support `transfer`")
 
   def _policy_name(self, all_params: dict) -> str:
     return all_params.get("training", {}).get(
