@@ -14,6 +14,9 @@ def main():
   passed, total = regression_tests.test_morld_scalarization.main()
   num_passed_tests += passed
   total_num_tests += total
+  passed, total = regression_tests.test_morld_learners.main()
+  num_passed_tests += passed
+  total_num_tests += total
   # training experiment
   passed, total = regression_tests.test_training_experiment.main()
   num_passed_tests += passed
