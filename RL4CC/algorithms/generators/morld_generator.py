@@ -106,6 +106,8 @@ class RL4CCMORLD(MORLD):
     Yields the wrapped `policy` ready to act (snapshots of Ray learners
     store only the network parameters, which are temporarily loaded in the
     closest population member)
+
+    Temporarily overwrites the closest population member; not re-entrant
     """
     if getattr(policy.wrapped, "algo", True) is not None:
       yield policy.wrapped
