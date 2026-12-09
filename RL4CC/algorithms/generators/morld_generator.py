@@ -197,6 +197,38 @@ class RL4CCMORLD(MORLD):
       for (o, m), original in zip(closing_methods, original_methods):
         setattr(o, m, original)
 
+  def save(
+      self,
+      save_dir: str = "weights/",
+      filename: str = None,
+      save_replay_buffer: bool = True
+    ):
+    """
+    Saves the population and the Pareto archive, together with the number
+    of timesteps performed so far
+    """
+    super().save(
+      save_dir = save_dir,
+      filename = filename,
+      save_replay_buffer = save_replay_buffer
+    )
+    path = os.path.join(
+      save_dir, ("morld_save" if filename is None else filename) + ".tar"
+    )
+    params = torch.load(path, weights_only = False)
+    params["global_step"] = self.global_step
+    torch.save(params, path)
+
+  def load(self, path: str, load_replay_buffer: bool = True):
+    """
+    Loads the population and the Pareto archive, together with the number
+    of timesteps performed so far
+    """
+    super().load(path, load_replay_buffer = load_replay_buffer)
+    params = torch.load(path, map_location = self.device, weights_only = False)
+    # checkpoints without `global_step` restart counting from 0
+    self.global_step = params.get("global_step", 0)
+
   def close_wandb(self):
     """
     Stops the Ray learners of the population and closes the wandb run (the
