@@ -106,11 +106,13 @@ class RayMORLDPolicy(MOPolicy):
     debugging["seed"] = self.seed
     # MORL/D collects experience with a single environment
     learner_config.setdefault("rollouts", {})["num_rollout_workers"] = 0
+    # the gymnasium id is required only without an explicit `env_name`
+    mo_env_name = self.env_config.get("env_name")
+    if mo_env_name is None:
+      mo_env_name = self.env.unwrapped.spec.id
     env_config = {
       "env_name": "MORLDScalarizedEnvironment",
-      "mo_env_name": self.env_config.get(
-        "env_name", self.env.unwrapped.spec.id
-      ),
+      "mo_env_name": mo_env_name,
       **{k: v for k, v in self.env_config.items() if k != "env_name"},
       "weights": self.weights.tolist()
     }
