@@ -197,6 +197,18 @@ class RL4CCMORLD(MORLD):
       for (o, m), original in zip(closing_methods, original_methods):
         setattr(o, m, original)
 
+  def close_wandb(self):
+    """
+    Stops the Ray learners of the population and closes the wandb run (the
+    backend calls this method when the experiment ends)
+    """
+    for p in self.population:
+      stop = getattr(p.wrapped, "stop", None)
+      if stop is not None:
+        stop()
+    if self.log:
+      super().close_wandb()
+
   def register_additional_config(self, conf: dict = {}):
     """
     Registers additional config parameters to wandb (`total_timesteps`
