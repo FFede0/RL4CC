@@ -159,6 +159,19 @@ class RL4CCMORLD(MORLD):
       return mean_action
     return policy.eval
 
+  def _MORLD__eval_policy(self, policy, *args, **kwargs):
+    """
+    Evaluates a population member with the same action selection used by
+    `policy_eval`, so that the Pareto archive stores the returns of the
+    policies as they are executed
+    """
+    if self.greedy_eval:
+      policy.wrapped.eval = self._greedy_action(policy.wrapped)
+    try:
+      return super()._MORLD__eval_policy(policy, *args, **kwargs)
+    finally:
+      policy.wrapped.__dict__.pop("eval", None)
+
   def _MORLD__eval_all_policies(self, *args, **kwargs):
     """
     Evaluates all policies, skipping the evaluation at the beginning of
