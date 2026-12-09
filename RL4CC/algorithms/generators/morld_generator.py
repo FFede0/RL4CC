@@ -25,6 +25,7 @@ from morl_baselines.single_policy.ser.mosac_discrete_action import (
   MOSACDiscrete
 )
 from gymnasium.spaces import Discrete
+from contextlib import contextmanager
 from copy import deepcopy
 import numpy as np
 import torch
@@ -84,16 +85,46 @@ class RL4CCMORLD(MORLD):
     distances = [np.linalg.norm(p.weights - w) for p in self.population]
     return self.population[int(np.argmin(distances))]
 
+  def _archive_policy(self, w):
+    """
+    Returns the policy of the Pareto archive (the output of MORL/D) with
+    the highest utility for `w`, according to its archived evaluation;
+    the closest population member is returned while the archive is empty
+    """
+    if w is None or len(self.archive.individuals) == 0:
+      return self._closest_policy(w)
+    w = np.asarray(w, dtype = np.float32)
+    utilities = [self.scalarization(e, w) for e in self.archive.evaluations]
+    return self.archive.individuals[int(np.argmax(utilities))]
+
+  @contextmanager
+  def _loaded(self, policy):
+    """
+    Yields the wrapped `policy` ready to act (snapshots of Ray learners
+    store only the network parameters, which are temporarily loaded in the
+    closest population member)
+    """
+    if getattr(policy.wrapped, "algo", True) is not None:
+      yield policy.wrapped
+      return
+    host = self._closest_policy(policy.weights).wrapped
+    host_state = host.get_save_dict()
+    host.load(policy.wrapped.get_save_dict())
+    try:
+      yield host
+    finally:
+      host.load(host_state)
+
   def _single_action_policy(self, w):
     """
-    Returns the policy closest to `w` to compute single actions (ESR
+    Returns the archive policy for `w` to compute single actions (ESR
     policies are conditioned on the accrued reward, which is not available)
     """
     if self.evaluation_mode == "esr":
       raise NotImplementedError(
         "Single actions are not supported with `evaluation_mode = esr`"
       )
-    return self._closest_policy(w).wrapped
+    return self._loaded(self._archive_policy(w))
 
   @staticmethod
   def _greedy_action(policy):
@@ -179,51 +210,51 @@ class RL4CCMORLD(MORLD):
       log: bool = False
     ):
     """
-    Evaluates the population member closest to the given `weights`
+    Evaluates the archive policy with the highest utility for `weights`
     """
-    policy = self._closest_policy(weights).wrapped
-    if self.greedy_eval:
-      policy.eval = self._greedy_action(policy)
-    try:
-      # ESR policies are evaluated one episode at a time
-      if self.evaluation_mode == "esr":
-        res = [
-          policy.policy_eval_esr(
-            eval_env,
-            scalarization = scalarization,
-            weights = weights,
-            log = log
-          ) for _ in range(num_episodes)
-        ]
-        return tuple(np.mean(r, axis = 0) for r in zip(*res))
-      return policy.policy_eval(
-        eval_env,
-        num_episodes = num_episodes,
-        scalarization = scalarization,
-        weights = weights,
-        log = log
-      )
-    finally:
-      policy.__dict__.pop("eval", None)
+    with self._loaded(self._archive_policy(weights)) as policy:
+      if self.greedy_eval:
+        policy.eval = self._greedy_action(policy)
+      try:
+        # ESR policies are evaluated one episode at a time
+        if self.evaluation_mode == "esr":
+          res = [
+            policy.policy_eval_esr(
+              eval_env,
+              scalarization = scalarization,
+              weights = weights,
+              log = log
+            ) for _ in range(num_episodes)
+          ]
+          return tuple(np.mean(r, axis = 0) for r in zip(*res))
+        return policy.policy_eval(
+          eval_env,
+          num_episodes = num_episodes,
+          scalarization = scalarization,
+          weights = weights,
+          log = log
+        )
+      finally:
+        policy.__dict__.pop("eval", None)
 
   def act(self, obs: torch.Tensor, w: torch.Tensor):
     """
-    Returns the action selected by the policy closest to `w`
+    Returns the action selected by the archive policy for `w`
     """
     obs = obs.detach().cpu().numpy()
     w = w.detach().cpu().numpy()
-    policy = self._single_action_policy(w)
-    if self.greedy_eval:
-      return self._greedy_action(policy)(obs, w)
-    return policy.eval(obs, w)
+    with self._single_action_policy(w) as policy:
+      if self.greedy_eval:
+        return self._greedy_action(policy)(obs, w)
+      return policy.eval(obs, w)
 
   def max_action(self, obs: torch.Tensor, w: torch.Tensor):
     """
-    Returns the most probable action of the policy closest to `w`
+    Returns the most probable action of the archive policy for `w`
     """
     w = w.detach().cpu().numpy()
-    policy = self._single_action_policy(w)
-    return self._greedy_action(policy)(obs.detach().cpu().numpy(), w)
+    with self._single_action_policy(w) as policy:
+      return self._greedy_action(policy)(obs.detach().cpu().numpy(), w)
 
   def get_config(self) -> dict:
     """
