@@ -458,9 +458,12 @@ weighted sum. In this case:
   logging is enabled (`debugging.logger_config.wandb_log`); otherwise, they
   are stopped when the MORL/D algorithm is garbage collected or the process
   exits.
-- when weights are adapted (`weight_adaptation_method: "PSA"`), the
-  transitions already stored in a replay buffer keep the reward scalarized
-  with the previous weights.
+- `weight_adaptation_method: "PSA"` is rejected with the off-policy learners
+  (`DQN`, `SAC`), since the transitions already stored in their replay buffer
+  keep the reward scalarized with the previous weights.
+- the members are not improved with the experience collected by the others,
+  since the replay buffers of the RLlib algorithms are not accessible:
+  `update_passes` has no effect, and a warning is issued when it is set.
 
 An example is available in
 [`regression_tests/MORLDRaytraining`](regression_tests/MORLDRaytraining/learner_config.json).

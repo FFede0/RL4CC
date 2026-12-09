@@ -593,6 +593,19 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     # policy networks cannot be copied among Ray learners
     if "transfer" in all_params.get("sharing_mechanism", []):
       raise ValueError("Ray learners do not support `transfer`")
+    # the replay buffers are not accessible, so that the members are not
+    # improved with the experience of the others (`update_passes`)
+    if all_params.get("update_passes", 0) > 0:
+      self.logger.warn("`update_passes` has no effect with Ray learners")
+    # off-policy replay buffers store the rewards scalarized with the
+    # weights used when they were collected
+    if all_params.get("weight_adaptation_method") == "PSA" and all_params.get(
+        "policy_name"
+      ) in ["DQN", "SAC"]:
+      raise ValueError(
+        "Off-policy Ray learners do not support "
+        "`weight_adaptation_method = PSA`"
+      )
 
   def _policy_name(self, all_params: dict) -> str:
     return all_params.get("training", {}).get(
