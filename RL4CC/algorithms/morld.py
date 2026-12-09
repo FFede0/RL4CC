@@ -61,6 +61,8 @@ class RL4CCMORLD:
       pop_size: int = 6,
       exchange_every: int = 500,
       neighborhood_size: int = 1,
+      shared_buffer: bool = False,
+      update_passes: int = None,
       weight_init_method: str = "uniform",
       scalarization_method: str = "ws",
       evaluation_mode: str = "ser",
@@ -88,6 +90,7 @@ class RL4CCMORLD:
     self.pop_size = pop_size
     self.exchange_every = exchange_every
     self.neighborhood_size = neighborhood_size
+    self.shared_buffer = shared_buffer
     self.weight_init_method = weight_init_method
     self.scalarization_method = scalarization_method
     self.evaluation_mode = evaluation_mode
@@ -119,6 +122,14 @@ class RL4CCMORLD:
     self.weights = self._init_weights()
     self.ref_points = self._init_ref_points(ideal_point)
     self.population = self._init_population()
+    # by default, the other members are updated only if they support it
+    if update_passes is None:
+      update_passes = (
+        10 if self.population[0].capabilities.extra_updates else 0
+      )
+    self.update_passes = update_passes
+    # Algorithm 3, line 5
+    self._init_buffers()
     # Algorithm 3, line 4
     self._update_neighborhoods()
     # Pareto archive (copies of the members and their evaluations)
@@ -195,6 +206,19 @@ class RL4CCMORLD:
           RayLearner(self.policy_name, **args, **self.policy_args)
         )
     return population
+
+  # --------------------------------------------------------------------------
+  # Algorithm 3, line 5
+  # --------------------------------------------------------------------------
+  def _init_buffers(self):
+    """
+    With `shared_buffer`, all the members use the buffer of the first one
+    (otherwise, each learner keeps its own buffer)
+    """
+    if self.shared_buffer:
+      buffer = self.population[0].get_buffer()
+      for learner in self.population:
+        learner.set_buffer(buffer)
 
   # --------------------------------------------------------------------------
   # Algorithm 3, lines 2-3 and 11-12
@@ -305,6 +329,19 @@ class RL4CCMORLD:
     return i
 
   # --------------------------------------------------------------------------
+  # Algorithm 3, line 10
+  # --------------------------------------------------------------------------
+  def _extra_updates(self, selected: int):
+    """
+    Performs `update_passes` updates of every other member whose buffer is
+    not empty, without collecting new experience
+    """
+    for _ in range(self.update_passes):
+      for i, learner in enumerate(self.population):
+        if i != selected and len(learner.get_buffer()) > 0:
+          learner.extra_update(self.global_step)
+
+  # --------------------------------------------------------------------------
   # Algorithm 3, lines 2-12 and 16
   # --------------------------------------------------------------------------
   def train(
@@ -342,6 +379,7 @@ class RL4CCMORLD:
       self.population[i].train(steps, self.global_step)
       self.global_step += steps
       self.num_exchanges += 1
+      self._extra_updates(i)
       self._evaluate_and_archive(eval_env, ref_point)
 
   # --------------------------------------------------------------------------
@@ -434,11 +472,15 @@ class RL4CCMORLD:
       save_replay_buffer: bool = True
     ):
     """
-    Saves the population, the Pareto archive and the state of the loop
+    Saves the population, the Pareto archive and the state of the loop (a
+    shared buffer is saved only once, with the first member)
     """
     os.makedirs(save_dir, exist_ok = True)
     state = {
-      "population": [m.save(save_replay_buffer) for m in self.population],
+      "population": [
+        m.save(save_replay_buffer and (i == 0 or not self.shared_buffer))
+        for i, m in enumerate(self.population)
+      ],
       "archive": [m.save() for m in self.archive_members],
       "archive_evaluations": [e.copy() for e in self.archive_evaluations],
       "weights": self.weights.copy(),
@@ -464,6 +506,8 @@ class RL4CCMORLD:
     state = torch.load(path, map_location = self.device, weights_only = False)
     for member, member_state in zip(self.population, state["population"]):
       member.load(member_state, load_buffer = load_replay_buffer)
+    # loaded buffers are shared again
+    self._init_buffers()
     # archive copies are restored from a copy of the first member
     self.archive_members = []
     for member_state in state["archive"]:
@@ -500,6 +544,8 @@ class RL4CCMORLD:
       "pop_size": self.pop_size,
       "exchange_every": self.exchange_every,
       "neighborhood_size": self.neighborhood_size,
+      "shared_buffer": self.shared_buffer,
+      "update_passes": self.update_passes,
       "weight_init_method": self.weight_init_method,
       "project_name": self.project_name,
       "experiment_name": self.experiment_name,

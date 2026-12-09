@@ -365,7 +365,7 @@ class RayLearner(MORLDLearner):
   def set_buffer(self, buffer):
     raise NotImplementedError("Ray learners do not share their buffers")
 
-  def extra_update(self):
+  def extra_update(self, global_step: int = None):
     raise NotImplementedError("Ray learners do not support extra updates")
 
   def save(self, save_buffer: bool = False) -> dict:

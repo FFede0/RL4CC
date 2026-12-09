@@ -167,9 +167,10 @@ class MORLDLearner:
   def set_buffer(self, buffer):
     raise NotImplementedError
 
-  def extra_update(self):
+  def extra_update(self, global_step: int = None):
     """
-    Performs an additional gradient update on the learner buffer
+    Performs an additional gradient update on the learner buffer;
+    `global_step` is the number of steps performed by MORL/D so far
     """
     raise NotImplementedError
 
@@ -333,11 +334,13 @@ class BaselinesLearner(MORLDLearner):
       )
     self.policy.set_buffer(buffer)
 
-  def extra_update(self):
+  def extra_update(self, global_step: int = None):
     if not self.capabilities.extra_updates:
       raise NotImplementedError(
         f"{self.policy_name} does not support extra updates"
       )
+    if global_step is not None:
+      self.policy.global_step = global_step
     self.policy.update()
 
   def save(self, save_buffer: bool = False) -> dict:

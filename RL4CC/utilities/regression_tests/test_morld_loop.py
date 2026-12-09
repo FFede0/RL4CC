@@ -9,6 +9,7 @@ from typing import Tuple
 import mo_gymnasium as mo_gym
 import numpy as np
 import tempfile
+import torch
 
 
 class FakeLearner(MORLDLearner):
@@ -71,7 +72,45 @@ class FakeLearner(MORLDLearner):
     self.set_weight(state["weights"])
 
 
-def make_algo(calls: list = None, **kwargs) -> RL4CCMORLD:
+class FakeBufferLearner(FakeLearner):
+  """
+  Fake off-policy learner: training appends the trained steps to its
+  buffer (a list), and extra updates are recorded in `calls`
+  """
+  capabilities = LearnerCapabilities(False, True, True, True, False)
+
+  def __init__(self, *args, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.buffer = []
+
+  def train(self, steps: int, global_step: int = None):
+    super().train(steps, global_step)
+    self.buffer.append(steps)
+
+  def get_buffer(self) -> list:
+    return self.buffer
+
+  def set_buffer(self, buffer: list):
+    self.buffer = buffer
+
+  def extra_update(self, global_step: int = None):
+    self.calls.append(("extra_update", self.id, global_step))
+
+  def save(self, save_buffer: bool = False) -> dict:
+    state = super().save(save_buffer)
+    if save_buffer:
+      state["buffer"] = list(self.buffer)
+    return state
+
+  def load(self, state: dict, load_buffer: bool = False):
+    super().load(state, load_buffer)
+    if load_buffer and "buffer" in state:
+      self.buffer = list(state["buffer"])
+
+
+def make_algo(
+    calls: list = None, learner = FakeLearner, **kwargs
+  ) -> RL4CCMORLD:
   """
   Returns a MORL/D loop on deep-sea-treasure with fake learners
   """
@@ -82,7 +121,7 @@ def make_algo(calls: list = None, **kwargs) -> RL4CCMORLD:
     "exchange_every": 10,
     "neighborhood_size": 1,
     "log": False,
-    "learner_factory": lambda **a: FakeLearner(calls = calls, **a),
+    "learner_factory": lambda **a: learner(calls = calls, **a),
     **kwargs
   }
   return RL4CCMORLD(env, eval_env = env, **args)
@@ -265,6 +304,125 @@ def test_save_load(logger: Logger) -> bool:
   return passed
 
 
+def test_shared_buffer(logger: Logger) -> bool:
+  """
+  With `shared_buffer` all the members use the same buffer object, also
+  after `load` (the buffer is saved once); otherwise buffers are distinct
+  """
+  shared = make_algo(learner = FakeBufferLearner, shared_buffer = True)
+  own = make_algo(learner = FakeBufferLearner)
+  buffer = shared.population[0].get_buffer()
+  passed = (
+    all(m.get_buffer() is buffer for m in shared.population) and
+    len({id(m.get_buffer()) for m in own.population}) == 3
+  )
+  shared.train(total_timesteps = 30)
+  other = make_algo(learner = FakeBufferLearner, shared_buffer = True)
+  with tempfile.TemporaryDirectory() as save_dir:
+    shared.save(save_dir = save_dir, filename = "morld")
+    other.load(f"{save_dir}/morld.tar")
+  buffer = other.population[0].get_buffer()
+  passed = passed and buffer == [10, 10, 10] and all(
+    m.get_buffer() is buffer for m in other.population
+  )
+  if not passed:
+    logger.err("failed test_shared_buffer()")
+  return passed
+
+
+def test_update_passes(logger: Logger) -> bool:
+  """
+  After every exchange, each other member with a non-empty buffer is
+  updated `update_passes` times with the global step (never when its
+  buffer is empty); the default depends on the learner capabilities
+  """
+  # own buffers: members are updated only after their first training
+  calls = []
+  algo = make_algo(calls, learner = FakeBufferLearner, update_passes = 2)
+  algo.train(total_timesteps = 30)
+  updates = [c[1:] for c in calls if c[0] == "extra_update"]
+  passed = updates == [
+    (0, 20), (0, 20),
+    (0, 30), (1, 30), (0, 30), (1, 30)
+  ]
+  # shared buffer: all the other members are updated after every exchange
+  calls = []
+  algo = make_algo(
+    calls, learner = FakeBufferLearner, shared_buffer = True,
+    update_passes = 2
+  )
+  algo.train(total_timesteps = 30)
+  updates = [c[1:] for c in calls if c[0] == "extra_update"]
+  passed = passed and updates == [
+    (1, 10), (2, 10), (1, 10), (2, 10),
+    (0, 20), (2, 20), (0, 20), (2, 20),
+    (0, 30), (1, 30), (0, 30), (1, 30)
+  ]
+  # extra updates follow training and precede the evaluation (the first
+  # three calls are the initial evaluation)
+  passed = passed and [c[0] for c in calls[3:9]] == [
+    "train", "extra_update", "extra_update", "extra_update",
+    "extra_update", "evaluate"
+  ]
+  # defaults
+  passed = (
+    passed and
+    make_algo(learner = FakeBufferLearner).update_passes == 10 and
+    make_algo().update_passes == 0
+  )
+  if not passed:
+    logger.err("failed test_update_passes()")
+  return passed
+
+
+def test_mosac_discrete_shared_buffer(logger: Logger) -> bool:
+  """
+  With MOSACDiscrete, the members share one replay buffer and the member
+  that did not collect experience is improved by the extra updates, with
+  the global step of the loop
+  """
+  env = mo_gym.make("deep-sea-treasure-v0")
+  algo = RL4CCMORLD(
+    env,
+    eval_env = env,
+    policy_name = "MOSACDiscrete",
+    policy_args = {
+      "buffer_size": 1000,
+      "batch_size": 16,
+      "learning_starts": 5,
+      "net_arch": [16, 16]
+    },
+    pop_size = 2,
+    exchange_every = 20,
+    shared_buffer = True,
+    update_passes = 2,
+    log = False
+  )
+  before = algo.population[1].get_params()
+  algo.train(
+    total_timesteps = 20,
+    evaluation = {
+      "num_eval_episodes_for_front": 1,
+      "num_episodes_per_policy_eval": 1
+    }
+  )
+  after =algo.population[1].get_params()
+  buffer = algo.population[0].get_buffer()
+  passed = (
+    algo.population[1].get_buffer() is buffer and
+    len(buffer) == 20 and
+    algo.population[1].policy.global_step == 20 and
+    any(
+      not torch.equal(before["qf1"][k], after["qf1"][k])
+      for k in before["qf1"]
+    )
+  )
+  algo.close_wandb()
+  if not passed:
+    logger.err("failed test_mosac_discrete_shared_buffer()")
+  return passed
+
+
 def main() -> Tuple[int, int]:
   logger = Logger(name="RL4CC-RegressionTests-MORLDLoop")
   tests = [
@@ -274,7 +432,10 @@ def main() -> Tuple[int, int]:
     test_budget,
     test_archive,
     test_initial_evaluation,
-    test_save_load
+    test_save_load,
+    test_shared_buffer,
+    test_update_passes,
+    test_mosac_discrete_shared_buffer
   ]
   num_passed_tests = 0
   for test in tests:
