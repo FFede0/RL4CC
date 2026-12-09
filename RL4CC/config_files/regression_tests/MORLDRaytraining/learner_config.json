@@ -4,7 +4,7 @@
     "gamma": 0.98,
     "batch_size": 64,
     "num_train_batches": 5,
-    "ref_point": [1.0],
+    "ref_point": [-1.0, -1.0],
     "pop_size": 3,
     "exchange_every": 120,
     "neighborhood_size": 1,

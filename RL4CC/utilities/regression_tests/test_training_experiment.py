@@ -74,8 +74,19 @@ def test_training_loop(
     columns = get_progress_columns_by_backend(
       AGfactory.get_backend(algo), algo
     )
+    if algo == "MORLD":
+      # losses of the population members (only for learners that log them)
+      columns += [
+        c for c in expected_progress.columns if c.startswith("losses_")
+      ]
     passed = True
     for col in columns:
+      # NaN deviations are never above the tolerance
+      if algo == "MORLD" and not expected_progress[col].isna().equals(
+          progress[col].isna()
+        ):
+        logger.err(f"test_training_loop() failed with missing values in {col}")
+        passed = False
       _, m, M, avg = compute_deviation(expected_progress[col], progress[col])
       if criterion == "min":
         if m > tol:
