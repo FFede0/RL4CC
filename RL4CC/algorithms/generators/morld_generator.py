@@ -159,6 +159,16 @@ class RL4CCMORLD(MORLD):
       return mean_action
     return policy.eval
 
+  def _MORLD__eval_all_policies(self, *args, **kwargs):
+    """
+    Evaluates all policies, skipping the evaluation at the beginning of
+    `train` if the population has already been evaluated
+    """
+    if getattr(self, "_skip_next_eval", False):
+      self._skip_next_eval = False
+      return []
+    return super()._MORLD__eval_all_policies(*args, **kwargs)
+
   def train(
       self,
       eval_env = None,
@@ -172,6 +182,9 @@ class RL4CCMORLD(MORLD):
     """
     eval_env = self.eval_env if eval_env is None else eval_env
     eval_params = kwargs.get("evaluation", self.eval_params)
+    # the population has already been evaluated at the end of the previous
+    # iteration (MORL/D evaluates it at the beginning of every `train`)
+    self._skip_next_eval = self.global_step > 0
     # environments and logger must stay open across iterations
     closing_methods = (
       (self.env, "close"), (eval_env, "close"), (self, "close_wandb")
