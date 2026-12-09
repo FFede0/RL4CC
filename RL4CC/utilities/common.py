@@ -101,9 +101,10 @@ def compute_deviation(
   ) -> Tuple[pd.Series, float, float, float]:
   """
   Compute the deviation (and its minimum, maximum and average value) between
-  a baseline and a target (increases as target becomes lower than baseline)
+  a baseline and a target (increases as target becomes lower than baseline);
+  the absolute deviation is used where the baseline is zero
   """
-  deviation = (baseline - target) / baseline
+  deviation = (baseline - target) / baseline.where(baseline != 0, 1)
   m = float(deviation.min())
   M = float(deviation.max())
   avg = float(deviation.mean())
