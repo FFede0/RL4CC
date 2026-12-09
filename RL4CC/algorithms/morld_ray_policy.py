@@ -16,6 +16,7 @@ limitations under the License.
 from RL4CC.algorithms.generators.dqn_config_generator import DQNConfigGenerator
 from RL4CC.algorithms.generators.ppo_config_generator import PPOConfigGenerator
 from RL4CC.algorithms.generators.sac_config_generator import SACConfigGenerator
+from RL4CC.algorithms.morld_learners import LearnerCapabilities, MORLDLearner
 
 from morl_baselines.common.morl_algorithm import MOPolicy
 from morl_baselines.multi_policy.morld import morld
@@ -23,11 +24,13 @@ from mo_gymnasium.wrappers import LinearReward
 from ray.rllib.utils.metrics import NUM_ENV_STEPS_SAMPLED
 from ray.tune.registry import register_env
 from ray.tune.logger import NoopLogger
+from contextlib import contextmanager
 from functools import partial
-from copy import deepcopy
+from copy import copy, deepcopy
 import mo_gymnasium as mo_gym
 import numpy as np
 import tempfile
+import weakref
 import torch
 
 
@@ -221,6 +224,166 @@ class RayMORLDPolicy(MOPolicy):
     snapshot.algo = None
     snapshot.env = None
     return snapshot
+
+
+class _RayHost:
+  """
+  Ray policy shared by a learner and its snapshots, used to act with the
+  parameters of the snapshots (which do not store a Ray algorithm); it is
+  built at the first use and stopped when no snapshot refers to it
+  """
+  def __init__(self, policy_args: dict):
+    self.policy_args = policy_args
+    self.policy = None
+    # snapshot whose parameters are currently loaded in the host
+    self.loaded = None
+
+  def get(self, snapshot: RayMORLDPolicy) -> RayMORLDPolicy:
+    if self.policy is None:
+      self.policy = RayMORLDPolicy(id = None, **self.policy_args)
+      weakref.finalize(self, self.policy.stop)
+    if self.loaded is not snapshot:
+      self.policy.load(snapshot.get_save_dict())
+      self.loaded = snapshot
+    return self.policy
+
+
+class RayLearner(MORLDLearner):
+  """
+  MORL/D learner based on a single-objective Ray RLlib algorithm trained
+  on the scalarized rewards (see `RayMORLDPolicy`)
+  """
+  # (on_policy, vector_buffer, vector_critic, extra_updates,
+  #  episodic_scalarization)
+  capabilities_table = {
+    "DQN": LearnerCapabilities(False, False, False, False, False),
+    "SAC": LearnerCapabilities(False, False, False, False, False),
+    "PPO": LearnerCapabilities(True, False, False, False, False)
+  }
+
+  def __init__(
+      self,
+      algorithm: str,
+      env,
+      weights: np.ndarray,
+      scalarization_method: str = "ws",
+      ref_point: np.ndarray = None,
+      gamma: float = 0.99,
+      seed: int = 42,
+      id: int = None,
+      log: bool = False,
+      device = "auto",
+      parent_rng: np.random.Generator = None,
+      learner_config: dict = None,
+      env_config: dict = None
+    ):
+    super().__init__(weights, scalarization_method, ref_point, gamma)
+    # the reward is scalarized inside the environment by a weighted sum
+    if scalarization_method != "ws":
+      raise ValueError("Ray learners support only `scalarization_method = ws`")
+    if algorithm not in self.capabilities_table:
+      raise ValueError(f"Unsupported Ray learner: {algorithm}")
+    self.algorithm = algorithm
+    self.capabilities = self.capabilities_table[algorithm]
+    policy_args = {
+      "env": env,
+      "weights": self.weights.copy(),
+      "gamma": gamma,
+      "log": log,
+      "seed": seed,
+      "algorithm": algorithm,
+      "learner_config": learner_config,
+      "env_config": env_config,
+      "device": device
+    }
+    self.policy = RayMORLDPolicy(
+      id = id, parent_rng = parent_rng, **policy_args
+    )
+    self._host = _RayHost(policy_args)
+    # the Ray algorithm is stopped by `stop`, when the learner is garbage
+    # collected or when the interpreter exits (at most once)
+    self._stop = weakref.finalize(self, self.policy.stop)
+
+  @contextmanager
+  def _acting(self):
+    """
+    Yields the Ray policy acting with the learner parameters (the shared
+    host, for snapshots)
+    """
+    if self.policy.algo is not None:
+      yield self.policy
+    else:
+      yield self._host.get(self.policy)
+
+  def train(self, steps: int, global_step: int = None):
+    self.policy.train(steps)
+
+  def act(self, obs: np.ndarray, weights: np.ndarray, greedy: bool = True):
+    # the weights are already encoded in the policy
+    with self._acting() as policy:
+      return policy.algo.compute_single_action(obs, explore = not greedy)
+
+  def get_params(self) -> dict:
+    return {
+      "policy_state": deepcopy(self.policy.get_save_dict()["policy_state"])
+    }
+
+  def set_params(self, params: dict):
+    if self.policy.algo is None:
+      self.policy.policy_state = deepcopy(params["policy_state"])
+      self._host.loaded = None
+      return
+    ray_policy = self.policy.algo.get_policy()
+    ray_policy.set_weights(params["policy_state"])
+    # target networks are not part of the weights: they are synchronized
+    # with the transferred networks
+    if hasattr(ray_policy, "update_target"):
+      ray_policy.update_target(tau = 1.0)
+
+  def set_weight(self, weights: np.ndarray, ref_point: np.ndarray = None):
+    super().set_weight(weights, ref_point)
+    if self.policy.algo is None:
+      self.policy.weights = self.weights.copy()
+      self._host.loaded = None
+    else:
+      self.policy.set_weights(self.weights.copy())
+
+  def snapshot(self) -> "RayLearner":
+    snapshot = copy(self)
+    # the copy stores the network parameters without the Ray algorithm
+    snapshot.policy = deepcopy(self.policy)
+    snapshot.weights = self.weights.copy()
+    snapshot.ref_point = deepcopy(self.ref_point)
+    snapshot._stop = None
+    return snapshot
+
+  def get_buffer(self):
+    if self.policy.algo is None or self.capabilities.on_policy:
+      return None
+    return self.policy.algo.local_replay_buffer
+
+  def set_buffer(self, buffer):
+    raise NotImplementedError("Ray learners do not share their buffers")
+
+  def extra_update(self):
+    raise NotImplementedError("Ray learners do not support extra updates")
+
+  def save(self, save_buffer: bool = False) -> dict:
+    return {
+      "policy": deepcopy(self.policy.get_save_dict()),
+      "weights": self.weights.copy(),
+      "ref_point": deepcopy(self.ref_point)
+    }
+
+  def load(self, state: dict, load_buffer: bool = False):
+    self.policy.load(deepcopy(state["policy"]))
+    self._host.loaded = None
+    self.set_weight(state["weights"], state["ref_point"])
+
+  def stop(self):
+    # snapshots share the host, which is stopped when no longer referenced
+    if self._stop is not None:
+      self._stop()
 
 
 # make the Ray learners available as MORL/D policies
