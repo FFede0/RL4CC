@@ -49,6 +49,9 @@ class RL4CCMORLD(MORLD):
     env.action_space.seed(seed)
     super().__init__(env, **kwargs)
     self.eval_env = eval_env
+    # evaluation parameters used during training (set by the generator,
+    # since the backend does not pass them to `train`)
+    self.eval_params = {}
     # EUPG scalarizes batches of rewards with its own weights
     for p in self.population:
       if isinstance(p.wrapped, EUPG):
@@ -168,7 +171,7 @@ class RL4CCMORLD(MORLD):
     backend calls this method once per iteration)
     """
     eval_env = self.eval_env if eval_env is None else eval_env
-    eval_params = kwargs.get("evaluation", {})
+    eval_params = kwargs.get("evaluation", self.eval_params)
     # environments and logger must stay open across iterations
     closing_methods = (
       (self.env, "close"), (eval_env, "close"), (self, "close_wandb")
@@ -559,6 +562,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       project_name = self.algo,
       experiment_name = expname
     )
+    algo.eval_params = deepcopy(all_params.get("evaluation", {}))
     return algo, eval_env, all_params
 
   def generate_default_config(self):
