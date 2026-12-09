@@ -24,5 +24,8 @@ except ImportError:
 # Ray RLlib learners as MORL/D population members
 try:
   import RL4CC.algorithms.morld_ray_policy
-except ImportError:
-  pass
+except ImportError as error:
+  from RL4CC.log_and_report.rl4cc_logger import Logger
+  Logger(name = "RL4CC-Algorithms").warn(
+    f"Could not register MORL/D Ray learners: {error.msg!r}."
+  )
