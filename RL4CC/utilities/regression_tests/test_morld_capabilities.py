@@ -1,0 +1,187 @@
+from RL4CC.algorithms.generators.morld_generator import (
+  MORLDGenerator, learner_capabilities, validate_capabilities
+)
+from RL4CC.log_and_report.rl4cc_logger import Logger
+
+from typing import Tuple
+import tempfile
+
+
+LEARNERS = ["MOSACDiscrete", "MOSAC", "EUPG", "DQN", "SAC", "PPO"]
+
+# (configuration, capability named by the expected error for each learner,
+# None if the configuration is accepted)
+RULES = {
+  "shared_buffer": (
+    {"shared_buffer": True},
+    {
+      "MOSACDiscrete": None,
+      "MOSAC": None,
+      "EUPG": "on_policy",
+      "DQN": "vector_buffer",
+      "SAC": "vector_buffer",
+      "PPO": "on_policy"
+    }
+  ),
+  "tch": (
+    {"scalarization_method": "tch"},
+    {
+      "MOSACDiscrete": "episodic_scalarization",
+      "MOSAC": "episodic_scalarization",
+      "EUPG": None,
+      "DQN": "episodic_scalarization",
+      "SAC": "episodic_scalarization",
+      "PPO": "episodic_scalarization"
+    }
+  ),
+  "psa": (
+    {"weight_adaptation_method": "PSA"},
+    {
+      "MOSACDiscrete": None,
+      "MOSAC": None,
+      "EUPG": None,
+      "DQN": "vector_buffer",
+      "SAC": "vector_buffer",
+      "PPO": None
+    }
+  ),
+  "esr": (
+    {"evaluation_mode": "esr"},
+    {
+      "MOSACDiscrete": "episodic_scalarization",
+      "MOSAC": "episodic_scalarization",
+      "EUPG": None,
+      "DQN": "episodic_scalarization",
+      "SAC": "episodic_scalarization",
+      "PPO": "episodic_scalarization"
+    }
+  ),
+  "update_passes": (
+    {"update_passes": 5},
+    {
+      "MOSACDiscrete": None,
+      "MOSAC": None,
+      "EUPG": "extra_updates",
+      "DQN": "extra_updates",
+      "SAC": "extra_updates",
+      "PPO": "extra_updates"
+    }
+  )
+}
+
+# components supported by all the learners
+ALLOWED_CONFIG = {
+  "scalarization_method": "ws",
+  "evaluation_mode": "ser",
+  "update_passes": 0,
+  "transfer": True
+}
+
+
+def check_rule(
+    logger: Logger, policy_name: str, config: dict, expected: str
+  ) -> bool:
+  """
+  Checks that `config` is rejected with an error naming the `expected`
+  capability, or accepted if `expected` is None
+  """
+  try:
+    validate_capabilities(
+      policy_name, learner_capabilities(policy_name), config
+    )
+  except ValueError as e:
+    if expected is not None and expected in str(e):
+      return True
+    logger.err(f"unexpected error for {policy_name} with {config}: {e}")
+    return False
+  if expected is not None:
+    logger.err(
+      f"{policy_name} accepted {config} without `{expected}`"
+    )
+    return False
+  return True
+
+
+def test_rule(logger: Logger, rule: str, policy_name: str) -> bool:
+  config, expected = RULES[rule]
+  return check_rule(logger, policy_name, config, expected[policy_name])
+
+
+def test_allowed(logger: Logger, policy_name: str) -> bool:
+  return check_rule(logger, policy_name, {}, None) and check_rule(
+    logger, policy_name, ALLOWED_CONFIG, None
+  )
+
+
+def test_unknown_learner(logger: Logger) -> bool:
+  try:
+    learner_capabilities("MOPPO")
+  except ValueError:
+    return True
+  logger.err("unknown learner accepted")
+  return False
+
+
+def test_generator(logger: Logger) -> bool:
+  """
+  Checks that the generator validates the configuration before building
+  the learners, and rejects the legacy `sharing_mechanism` key
+  """
+  generator = MORLDGenerator()
+  env_config = {
+    "env_name": "BaseMultiObjectiveEnvironment",
+    "min_time": 0,
+    "max_time": 100,
+    "time_step": 10
+  }
+  configs = {
+    "on_policy": {"policy_name": "PPO", "shared_buffer": True},
+    "episodic_scalarization": {
+      "policy_name": "MOSACDiscrete", "scalarization_method": "tch"
+    },
+    "transfer": {"policy_name": "EUPG", "sharing_mechanism": ["transfer"]}
+  }
+  passed = True
+  for expected, training in configs.items():
+    learner_config = {
+      "rollouts": {"duration_per_worker": 10},
+      "training": training,
+      "debugging": {"logger_config": {"wandb_log": False}}
+    }
+    try:
+      generator.generate(
+        env_config, learner_config, exp_logdir = tempfile.gettempdir()
+      )
+    except ValueError as e:
+      if expected in str(e):
+        continue
+      logger.err(f"unexpected error for {training}: {e}")
+      passed = False
+      continue
+    logger.err(f"the generator accepted {training}")
+    passed = False
+  return passed
+
+
+def main() -> Tuple[int, int]:
+  logger = Logger(name="RL4CC-RegressionTests-MORLDCapabilities")
+  num_passed_tests = 0
+  total_num_tests = 0
+  for policy_name in LEARNERS:
+    for rule in RULES:
+      logger.log(f"test_rule({rule}, {policy_name})")
+      num_passed_tests += int(test_rule(logger, rule, policy_name))
+      total_num_tests += 1
+    logger.log(f"test_allowed({policy_name})")
+    num_passed_tests += int(test_allowed(logger, policy_name))
+    total_num_tests += 1
+  for test in [test_unknown_learner, test_generator]:
+    logger.log(test.__name__)
+    num_passed_tests += int(test(logger))
+    total_num_tests += 1
+  logger.breakline()
+  if num_passed_tests < total_num_tests:
+    logger.warn(f"ONLY {num_passed_tests}/{total_num_tests} TEST PASSED")
+  else:
+    logger.log(f"{num_passed_tests}/{total_num_tests} TEST PASSED")
+  return num_passed_tests, total_num_tests

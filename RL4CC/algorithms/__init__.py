@@ -21,8 +21,11 @@ try:
 except ImportError:
   pass
 
-# Ray RLlib learners as MORL/D population members
+# Ray RLlib learners as MORL/D population members (the generators are
+# imported first, since the learners use the Ray generators and the MORL/D
+# generator uses the learners)
 try:
+  import RL4CC.algorithms.generators
   import RL4CC.algorithms.morld_ray_policy
 except ImportError as error:
   from RL4CC.log_and_report.rl4cc_logger import Logger

@@ -15,395 +15,86 @@ limitations under the License.
 """
 from RL4CC.utilities.generators import _compute_num_steps_per_episode
 from RL4CC.algorithms.generators import MORLAlgorithmGenerator
+from RL4CC.algorithms.morld import RL4CCMORLD
+from RL4CC.algorithms.morld_learners import (
+  BaselinesLearner, LearnerCapabilities
+)
+from RL4CC.algorithms.morld_ray_policy import RayLearner
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
-from morl_baselines.common.evaluation import seed_everything
-from morl_baselines.multi_policy.morld.morld import MORLD
-from morl_baselines.single_policy.esr.eupg import EUPG
-from morl_baselines.single_policy.ser.mosac_continuous_action import MOSAC
-from morl_baselines.single_policy.ser.mosac_discrete_action import (
-  MOSACDiscrete
-)
 from gymnasium.spaces import Discrete
-from contextlib import contextmanager
-from functools import partial
 from copy import deepcopy
 import numpy as np
-import weakref
-import torch
-import wandb
 import os
 
 
-def _stop_policies(policies: list):
+def learner_capabilities(policy_name: str) -> LearnerCapabilities:
   """
-  Stops the Ray learners among the given (wrapped) policies
+  Returns the capabilities declared by the adapter of the given learner
   """
-  for policy in policies:
-    stop = getattr(policy, "stop", None)
-    if stop is not None:
-      stop()
+  capabilities_table = {
+    **BaselinesLearner.capabilities_table,
+    **RayLearner.capabilities_table
+  }
+  if policy_name not in capabilities_table:
+    raise ValueError(f"Unsupported `policy_name`: {policy_name}")
+  return capabilities_table[policy_name]
 
 
-class RL4CCMORLD(MORLD):
+def validate_capabilities(
+    policy_name: str, capabilities: LearnerCapabilities, morl_config: dict
+  ):
   """
-  Thin wrapper around `MORL-Baselines::MORLD` exposing the interface
-  expected by `MORLAlgorithmBackend` (the same provided by `Envelope`)
+  Rejects the MORL/D components that cannot be applied to a learner with
+  the given capabilities (the error names the missing capability)
   """
-  def __init__(self, env, eval_env = None, greedy_eval: bool = True, **kwargs):
-    # `get_config` is called by the parent constructor
-    self.greedy_eval = greedy_eval
-    # MORL-Baselines seeds only its own numpy generators: torch (network
-    # initialization and action sampling) and the action space (random
-    # actions before learning starts) must be seeded explicitly
-    seed = kwargs.get("seed", 42)
-    seed_everything(seed)
-    env.action_space.seed(seed)
-    super().__init__(env, **kwargs)
-    self.eval_env = eval_env
-    # the backend calls `close_wandb` only when logging is enabled: otherwise,
-    # the Ray learners are stopped when the algorithm is garbage collected or
-    # the interpreter exits (the finalizer runs at most once)
-    self._stop_learners = weakref.finalize(
-      self, _stop_policies, [p.wrapped for p in self.population]
+  shared_buffer = morl_config.get("shared_buffer", False)
+  psa = morl_config.get("weight_adaptation_method") == "PSA"
+  # the experience of on-policy learners is discarded after each update
+  if shared_buffer and capabilities.on_policy:
+    raise ValueError(
+      f"`shared_buffer` requires a replay buffer, but {policy_name} is "
+      "`on_policy`"
     )
-    # evaluation parameters used during training (set by the generator,
-    # since the backend does not pass them to `train`)
-    self.eval_params = {}
-    # EUPG scalarizes batches of rewards with its own weights
-    for p in self.population:
-      if isinstance(p.wrapped, EUPG):
-        p.wrapped.scalarization = self._batch_scalarization(p.wrapped)
-
-  def _batch_scalarization(self, policy):
-    """
-    Returns the MORL/D scalarization function applied to (batches of)
-    rewards, using the current weights of `policy` by default
-    """
-    scalarize = (
-      np.dot if self.scalarization_method == "ws" else self.scalarization
+  # the Tchebycheff scalarization is not linear, so it must be applied to
+  # the (episodic) return rather than to each reward
+  if morl_config.get(
+      "scalarization_method", "ws"
+    ) == "tch" and not capabilities.episodic_scalarization:
+    raise ValueError(
+      f"`scalarization_method = tch` requires `episodic_scalarization`, "
+      f"which {policy_name} does not have"
     )
-    def batch_scalarization(reward, weights = None):
-      weights = policy.weights if weights is None else weights
-      reward = torch.as_tensor(reward).float()
-      values = [
-        scalarize(r, weights) for r in reward.reshape(
-          -1, reward.shape[-1]
-        ).cpu().numpy()
-      ]
-      if reward.dim() == 1:
-        return float(values[0])
-      return torch.as_tensor(np.array(values)).float().to(reward.device)
-    return batch_scalarization
-
-  def _closest_policy(self, w):
-    """
-    Returns the population member whose weights are closest to `w`
-    """
-    if w is None:
-      return self.population[0]
-    w = np.asarray(w, dtype = np.float32)
-    distances = [np.linalg.norm(p.weights - w) for p in self.population]
-    return self.population[int(np.argmin(distances))]
-
-  def _archive_policy(self, w):
-    """
-    Returns the policy of the Pareto archive (the output of MORL/D) with
-    the highest utility for `w`, according to its archived evaluation;
-    the closest population member is returned while the archive is empty
-    """
-    if w is None or len(self.archive.individuals) == 0:
-      return self._closest_policy(w)
-    w = np.asarray(w, dtype = np.float32)
-    utilities = [self.scalarization(e, w) for e in self.archive.evaluations]
-    return self.archive.individuals[int(np.argmax(utilities))]
-
-  @contextmanager
-  def _loaded(self, policy):
-    """
-    Yields the wrapped `policy` ready to act (snapshots of Ray learners
-    store only the network parameters, which are temporarily loaded in the
-    closest population member)
-
-    Temporarily overwrites the closest population member; not re-entrant
-    """
-    if getattr(policy.wrapped, "algo", True) is not None:
-      yield policy.wrapped
-      return
-    host = self._closest_policy(policy.weights).wrapped
-    host_state = host.get_save_dict()
-    host.load(policy.wrapped.get_save_dict())
-    try:
-      yield host
-    finally:
-      host.load(host_state)
-
-  def _single_action_policy(self, w):
-    """
-    Returns the archive policy for `w` to compute single actions (ESR
-    policies are conditioned on the accrued reward, which is not available)
-    """
-    if self.evaluation_mode == "esr":
-      raise NotImplementedError(
-        "Single actions are not supported with `evaluation_mode = esr`"
-      )
-    return self._loaded(self._archive_policy(w))
-
-  @staticmethod
-  def _greedy_action(policy):
-    """
-    Returns a function selecting the most probable action of `policy`
-    (MORL/D policies sample their actions by default); policies without a
-    known deterministic mode keep their own `eval` method
-    """
-    def greedy(obs, w = None, **kwargs):
-      obs = torch.as_tensor(obs).float().to(policy.device)
-      with torch.no_grad():
-        # reward-conditioned policies receive the accrued reward as `w`
-        if isinstance(policy, EUPG):
-          w = torch.as_tensor(w).float().to(policy.device)
-          probs = policy.net(obs, w)
-        else:
-          probs = policy.actor(obs.unsqueeze(0))
-      return probs.argmax(dim = 1)[0].cpu().numpy()
-    def mean_action(obs, w = None, **kwargs):
-      obs = torch.as_tensor(obs).float().to(policy.device).unsqueeze(0)
-      with torch.no_grad():
-        mean, _ = policy.actor(obs)
-        mean = torch.tanh(mean) * policy.actor.action_scale + \
-          policy.actor.action_bias
-      return mean[0].cpu().numpy()
-    if isinstance(policy, (EUPG, MOSACDiscrete)):
-      return greedy
-    if isinstance(policy, MOSAC):
-      return mean_action
-    return policy.eval
-
-  def _MORLD__eval_policy(self, policy, *args, **kwargs):
-    """
-    Evaluates a population member with the same action selection used by
-    `policy_eval`, so that the Pareto archive stores the returns of the
-    policies as they are executed; each `policy_eval` call of the learner
-    runs `num_episodes_per_policy_eval` episodes, if specified
-    """
-    if self.greedy_eval:
-      policy.wrapped.eval = self._greedy_action(policy.wrapped)
-    if self._policy_eval_episodes is not None:
-      policy.wrapped.policy_eval = partial(
-        policy.wrapped.policy_eval, num_episodes = self._policy_eval_episodes
-      )
-    try:
-      return super()._MORLD__eval_policy(policy, *args, **kwargs)
-    finally:
-      policy.wrapped.__dict__.pop("eval", None)
-      policy.wrapped.__dict__.pop("policy_eval", None)
-
-  def _MORLD__eval_all_policies(self, *args, **kwargs):
-    """
-    Evaluates all policies, skipping the evaluation at the beginning of
-    `train` if the population has already been evaluated
-    """
-    if getattr(self, "_skip_next_eval", False):
-      self._skip_next_eval = False
-      return []
-    return super()._MORLD__eval_all_policies(*args, **kwargs)
-
-  def _MORLD__select_candidate(self):
-    """
-    Selects the policy to train, shortening the last exchange so that the
-    timesteps performed by `train` do not exceed the given budget
-    """
-    self.exchange_every = min(
-      self.exchange_every, self._target_step - self.global_step
-    )
-    return super()._MORLD__select_candidate()
-
-  def train(
-      self,
-      eval_env = None,
-      total_timesteps: int = 0,
-      ref_point: np.ndarray = None,
-      **kwargs
+  # off-policy buffers storing scalar rewards would keep the transitions
+  # scalarized with the weights used when they were collected
+  if (psa or shared_buffer) and not capabilities.on_policy and (
+      not capabilities.vector_buffer
     ):
-    """
-    Trains the population for `total_timesteps` additional timesteps (the
-    backend calls this method once per iteration)
-    """
-    eval_env = self.eval_env if eval_env is None else eval_env
-    eval_params = kwargs.get("evaluation", self.eval_params)
-    # episodes of each learner evaluation (the learner default if None)
-    self._policy_eval_episodes = eval_params.get(
-      "num_episodes_per_policy_eval"
+    component = (
+      "`weight_adaptation_method = PSA`" if psa else "`shared_buffer`"
     )
-    # the population has already been evaluated at the end of the previous
-    # iteration (MORL/D evaluates it at the beginning of every `train`)
-    self._skip_next_eval = self.global_step > 0
-    # environments and logger must stay open across iterations
-    closing_methods = (
-      (self.env, "close"), (eval_env, "close"), (self, "close_wandb")
+    raise ValueError(
+      f"{component} requires a `vector_buffer`, which {policy_name} does "
+      "not have"
     )
-    original_methods = [getattr(o, m) for o, m in closing_methods]
-    for o, m in closing_methods:
-      setattr(o, m, lambda: None)
-    # the last exchange may be shortened (see `_MORLD__select_candidate`)
-    exchange_every = self.exchange_every
-    self._target_step = self.global_step + total_timesteps
-    try:
-      super().train(
-        total_timesteps = self._target_step,
-        eval_env = eval_env,
-        ref_point = ref_point,
-        known_pareto_front = eval_params.get("known_pareto_front"),
-        num_eval_episodes_for_front = eval_params.get(
-          "num_eval_episodes_for_front", 5
-        ),
-        num_eval_weights_for_eval = eval_params.get(
-          "num_eval_weights_for_eval", 50
-        ),
-        checkpoints = False
-      )
-    finally:
-      self.exchange_every = exchange_every
-      for (o, m), original in zip(closing_methods, original_methods):
-        setattr(o, m, original)
-
-  def save(
-      self,
-      save_dir: str = "weights/",
-      filename: str = None,
-      save_replay_buffer: bool = True
+  # ESR policies are conditioned on the accrued (episodic) reward
+  if morl_config.get(
+      "evaluation_mode", "ser"
+    ) == "esr" and not capabilities.episodic_scalarization:
+    raise ValueError(
+      f"`evaluation_mode = esr` requires `episodic_scalarization`, which "
+      f"{policy_name} does not have"
+    )
+  # the default value of `update_passes` (None) depends on the learner
+  update_passes = morl_config.get("update_passes")
+  if update_passes is not None and update_passes > 0 and (
+      not capabilities.extra_updates
     ):
-    """
-    Saves the population and the Pareto archive, together with the number
-    of timesteps performed so far
-    """
-    super().save(
-      save_dir = save_dir,
-      filename = filename,
-      save_replay_buffer = save_replay_buffer
+    raise ValueError(
+      f"`update_passes > 0` requires `extra_updates`, which {policy_name} "
+      "does not have"
     )
-    path = os.path.join(
-      save_dir, ("morld_save" if filename is None else filename) + ".tar"
-    )
-    params = torch.load(path, weights_only = False)
-    params["global_step"] = self.global_step
-    torch.save(params, path)
 
-  def load(self, path: str, load_replay_buffer: bool = True):
-    """
-    Loads the population and the Pareto archive, together with the number
-    of timesteps performed so far
-    """
-    super().load(path, load_replay_buffer = load_replay_buffer)
-    params = torch.load(path, map_location = self.device, weights_only = False)
-    # checkpoints without `global_step` restart counting from 0
-    self.global_step = params.get("global_step", 0)
-
-  def close_wandb(self):
-    """
-    Stops the Ray learners of the population and closes the wandb run (the
-    backend calls this method when the experiment ends)
-    """
-    self._stop_learners()
-    if self.log:
-      super().close_wandb()
-
-  def register_additional_config(self, conf: dict = {}):
-    """
-    Registers additional config parameters to wandb (`total_timesteps`
-    changes at every iteration)
-    """
-    wandb.config.update(conf, allow_val_change = True)
-
-  def policy_eval(
-      self,
-      eval_env,
-      num_episodes: int = 5,
-      scalarization = np.dot,
-      weights: np.ndarray = None,
-      log: bool = False
-    ):
-    """
-    Evaluates the archive policy with the highest utility for `weights`
-    """
-    with self._loaded(self._archive_policy(weights)) as policy:
-      if self.greedy_eval:
-        policy.eval = self._greedy_action(policy)
-      try:
-        # ESR policies are evaluated one episode at a time
-        if self.evaluation_mode == "esr":
-          res = [
-            policy.policy_eval_esr(
-              eval_env,
-              scalarization = scalarization,
-              weights = weights,
-              log = log
-            ) for _ in range(num_episodes)
-          ]
-          return tuple(np.mean(r, axis = 0) for r in zip(*res))
-        return policy.policy_eval(
-          eval_env,
-          num_episodes = num_episodes,
-          scalarization = scalarization,
-          weights = weights,
-          log = log
-        )
-      finally:
-        policy.__dict__.pop("eval", None)
-
-  def act(self, obs: torch.Tensor, w: torch.Tensor):
-    """
-    Returns the action selected by the archive policy for `w`
-    """
-    obs = obs.detach().cpu().numpy()
-    w = w.detach().cpu().numpy()
-    with self._single_action_policy(w) as policy:
-      if self.greedy_eval:
-        return self._greedy_action(policy)(obs, w)
-      return policy.eval(obs, w)
-
-  def max_action(self, obs: torch.Tensor, w: torch.Tensor):
-    """
-    Returns the most probable action of the archive policy for `w`
-    """
-    w = w.detach().cpu().numpy()
-    with self._single_action_policy(w) as policy:
-      return self._greedy_action(policy)(obs.detach().cpu().numpy(), w)
-
-  def get_config(self) -> dict:
-    """
-    Returns the algorithm configuration (the environment may not be
-    registered in gymnasium, and devices are not JSON serializable)
-    """
-    spec = self.env.unwrapped.spec
-    config = {
-      "env_id": spec.id if spec is not None else type(
-        self.env.unwrapped
-      ).__name__,
-      "scalarization_method": self.scalarization_method,
-      "evaluation_mode": self.evaluation_mode,
-      "gamma": self.gamma,
-      "pop_size": self.pop_size,
-      "exchange_every": self.exchange_every,
-      "neighborhood_size": self.neighborhood_size,
-      "shared_buffer": self.shared_buffer,
-      "update_passes": self.update_passes,
-      "transfer": self.transfer,
-      "weight_init_method": self.weight_init_method,
-      "weight_adapt_method": self.weight_adaptation_method,
-      "delta_adapt": self.delta,
-      "project_name": self.project_name,
-      "experiment_name": self.experiment_name,
-      "seed": self.seed,
-      "log": self.log,
-      "device": self.device,
-      "policy_name": self.policy_name,
-      "greedy_eval": self.greedy_eval,
-      **self.population[0].wrapped.get_config(),
-      **self.policy_args
-    }
-    config["device"] = str(config["device"])
-    return config
 
 class MORLDGenerator(MORLAlgorithmGenerator):
   def __init__(
@@ -412,11 +103,13 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     super().__init__(logger)
     self.algo = "MORLD"
     self._algo_init_keys = [
+      "delta_adapt",
       "device",
       "evaluation_mode",
       "exchange_every",
       "gamma",
       "greedy_eval",
+      "ideal_point",
       "neighborhood_size",
       "policy_args",
       "policy_name",
@@ -424,7 +117,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       "scalarization_method",
       "seed",
       "shared_buffer",
-      "sharing_mechanism",
+      "transfer",
       "update_passes",
       "weight_adaptation_method",
       "weight_init_method"
@@ -452,7 +145,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     }
     # single-objective Ray RLlib learners, configured by the corresponding
     # RL4CC generators on the scalarized rewards
-    self._ray_learners = ["DQN", "PPO", "SAC"]
+    self._ray_learners = list(RayLearner.capabilities_table)
     # generate default algorithm configuration
     self.generate_default_config()
 
@@ -544,6 +237,11 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     Defines the appropriate parameters related to the definition and
     behavior of the policy training algorithm, according to the provided keys
     """
+    # the networks are transferred among learners with `transfer = true`
+    if "sharing_mechanism" in all_params.get("training", {}):
+      raise ValueError(
+        "`sharing_mechanism` is not supported: use `transfer` instead"
+      )
     policy_name = self._policy_name(all_params)
     if policy_name in self._ray_learners:
       self._convert_ray_training_parameters(all_params)
@@ -607,30 +305,6 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     )
     for k, v in ray_training.items():
       learner_training.setdefault(k, v)
-    # the reward vector is scalarized inside the learner environment, and
-    # experience cannot be shared among Ray learners
-    if all_params.get("scalarization_method", "ws") != "ws":
-      raise ValueError("Ray learners support only `scalarization_method = ws`")
-    if all_params.get("shared_buffer", False):
-      raise ValueError("Ray learners do not support `shared_buffer`")
-    if all_params.get("evaluation_mode", "ser") != "ser":
-      raise ValueError("Ray learners support only `evaluation_mode = ser`")
-    # policy networks cannot be copied among Ray learners
-    if "transfer" in all_params.get("sharing_mechanism", []):
-      raise ValueError("Ray learners do not support `transfer`")
-    # the replay buffers are not accessible, so that the members are not
-    # improved with the experience of the others (`update_passes`)
-    if all_params.get("update_passes", 0) > 0:
-      self.logger.warn("`update_passes` has no effect with Ray learners")
-    # off-policy replay buffers store the rewards scalarized with the
-    # weights used when they were collected
-    if all_params.get("weight_adaptation_method") == "PSA" and all_params.get(
-        "policy_name"
-      ) in ["DQN", "SAC"]:
-      raise ValueError(
-        "Off-policy Ray learners do not support "
-        "`weight_adaptation_method = PSA`"
-      )
 
   def _policy_name(self, all_params: dict) -> str:
     return all_params.get("training", {}).get(
@@ -651,7 +325,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       **kwargs
     ):
     """
-    Generates the `MORL-Baselines::MORLD` algorith considering the provided
+    Generates the `RL4CCMORLD` algorithm considering the provided
     environment and configuration dictionaries
     """
     # process configuration parameters
@@ -670,6 +344,11 @@ class MORLDGenerator(MORLAlgorithmGenerator):
         env.action_space, Discrete
       ):
       morl_config["policy_name"] = "MOSACDiscrete"
+    # the MORL/D components must be supported by the learner
+    policy_name = morl_config.get("policy_name", "MOSAC")
+    validate_capabilities(
+      policy_name, learner_capabilities(policy_name), morl_config
+    )
     # Ray learners build their own (scalarized) copy of the environment
     if morl_config.get("policy_name") in self._ray_learners:
       morl_config["policy_args"]["env_config"] = deepcopy(env_config)
@@ -692,9 +371,8 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     algo.eval_params = deepcopy(all_params.get("evaluation", {}))
     # Ray learners sample whole batches of experience, so that each exchange
     # exceeds `exchange_every` if it is not a multiple of the batch size
-    policy_name = morl_config.get("policy_name")
     if policy_name in self._ray_learners:
-      config = algo.population[0].wrapped.algo.config
+      config = algo.population[0].policy.algo.config
       batch = config.train_batch_size if policy_name == "PPO" else (
         config.get_rollout_fragment_length() * config.num_envs_per_worker
       )
