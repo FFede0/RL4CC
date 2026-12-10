@@ -476,11 +476,21 @@ class RayLearner(MORLDLearner):
       algo._counters[LAST_TARGET_UPDATE_TS] = cur_ts
 
   def save(self, save_buffer: bool = False) -> dict:
+    """
+    Returns the state of the learner; with `save_buffer`, it includes the
+    state of the Ray replay buffer (not available in snapshots and in
+    on-policy learners)
+    """
+    policy = {
+      "policy_state": deepcopy(self._policy_state()),
+      "weights": self.weights.copy()
+    }
+    # the state of the Ray replay buffer refers to the live storage
+    buffer = self.get_buffer()
+    if save_buffer and buffer is not None:
+      policy["buffer"] = deepcopy(buffer.get_state())
     return {
-      "policy": {
-        "policy_state": deepcopy(self._policy_state()),
-        "weights": self.weights.copy()
-      },
+      "policy": policy,
       "weights": self.weights.copy(),
       "ref_point": deepcopy(self.ref_point)
     }
@@ -491,6 +501,9 @@ class RayLearner(MORLDLearner):
       self.policy_state = policy["policy_state"]
     else:
       self._load_policy(policy["policy_state"], policy["weights"])
+      buffer = self.get_buffer()
+      if load_buffer and "buffer" in policy and buffer is not None:
+        buffer.set_state(policy["buffer"])
     self._host.loaded = None
     self.set_weight(state["weights"], state["ref_point"])
 

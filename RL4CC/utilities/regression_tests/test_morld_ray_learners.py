@@ -166,6 +166,27 @@ def test_host_seed(logger: Logger) -> bool:
   return passed
 
 
+def test_save_buffer(logger: Logger) -> bool:
+  """
+  Test that the replay buffer is saved only with `save_buffer` and is
+  restored by `load` with `load_buffer`
+  """
+  learner = make_learner("DQN")
+  learner.train(30)
+  state = learner.save(save_buffer = True)
+  passed = "buffer" not in learner.save()["policy"]
+  other = make_learner("DQN")
+  other.load(state, load_buffer = True)
+  passed = passed and (
+    len(other.get_buffer()) == len(learner.get_buffer()) > 0
+  )
+  learner.stop()
+  other.stop()
+  if not passed:
+    logger.err("failed test_save_buffer()")
+  return passed
+
+
 def make_vector_learner(
     algorithm: str, n_step: int, weights: list = [0.3, 0.7]
   ) -> RayLearner:
@@ -449,7 +470,9 @@ def main() -> Tuple[int, int]:
       logger.log(f"{test.__name__}({algorithm})")
       num_passed_tests += int(test(logger, algorithm))
       total_num_tests += 1
-  for test in [test_no_vector_buffer, test_host_seed, test_morld_run]:
+  for test in [
+      test_no_vector_buffer, test_host_seed, test_save_buffer, test_morld_run
+    ]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
     total_num_tests += 1
