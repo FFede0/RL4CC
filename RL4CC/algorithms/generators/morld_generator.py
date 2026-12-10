@@ -372,7 +372,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     # Ray learners sample whole batches of experience, so that each exchange
     # exceeds `exchange_every` if it is not a multiple of the batch size
     if policy_name in self._ray_learners:
-      config = algo.population[0].policy.algo.config
+      config = algo.population[0].algo.config
       batch = config.train_batch_size if policy_name == "PPO" else (
         config.get_rollout_fragment_length() * config.num_envs_per_worker
       )

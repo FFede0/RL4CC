@@ -70,7 +70,8 @@ def test_snapshot(logger: Logger, algorithm: str) -> bool:
     same_at_creation and
     same_params(params, snapshot.get_params()) and
     not same_params(params, learner.get_params()) and
-    snapshot.greedy_action(np.array([0.0])) == 0
+    snapshot.greedy_action(np.array([0.0])) == 0 and
+    same_params(params, snapshot._host.learner.get_params())
   )
   learner.stop()
   if not passed:
