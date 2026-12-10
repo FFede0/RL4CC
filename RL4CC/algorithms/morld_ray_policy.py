@@ -19,7 +19,12 @@ from RL4CC.algorithms.generators.sac_config_generator import SACConfigGenerator
 from RL4CC.algorithms.morld_learners import LearnerCapabilities, MORLDLearner
 
 from mo_gymnasium.wrappers import LinearReward
+from ray.rllib.algorithms.callbacks import DefaultCallbacks
+from ray.rllib.policy.sample_batch import SampleBatch
 from ray.rllib.utils.metrics import NUM_ENV_STEPS_SAMPLED
+from ray.rllib.utils.replay_buffers import (
+  MultiAgentPrioritizedReplayBuffer, MultiAgentReplayBuffer
+)
 from ray.tune.registry import register_env
 from ray.tune.logger import NoopLogger
 from contextlib import contextmanager
@@ -44,6 +49,65 @@ def make_scalarized_env(env_config: dict) -> LinearReward:
   )
 
 register_env("MORLDScalarizedEnvironment", make_scalarized_env)
+
+
+# batch column storing the (n-step) vector rewards
+VECTOR_REWARDS = "vector_rewards"
+
+
+class VectorRewardCallbacks(DefaultCallbacks):
+  """
+  Adds to the postprocessed batches the vector rewards (stored by
+  `LinearReward` in `info["vector_reward"]`), summed over `n_step` steps as
+  Ray does with the scalarized rewards
+  """
+  def on_postprocess_trajectory(
+      self, *, episode, agent_id, policy_id, policies, postprocessed_batch,
+      **kwargs
+    ):
+    # Ray stores in each row the info returned with its observation, i.e.,
+    # by the previous step: the vector reward of a row is in the info of the
+    # next row and, for the last row, in the last info of the episode
+    infos = list(postprocessed_batch[SampleBatch.INFOS][1:])
+    infos.append(episode.last_info_for(agent_id))
+    rewards = np.array(
+      [info["vector_reward"] for info in infos], dtype = np.float64
+    )
+    # as `ray.rllib.evaluation.postprocessing.adjust_nstep`, truncated at
+    # the end of the trajectory
+    config = policies[policy_id].config
+    n_step_rewards = rewards.copy()
+    for j in range(1, config.get("n_step", 1)):
+      n_step_rewards[:-j] += config["gamma"] ** j * rewards[j:]
+    postprocessed_batch[VECTOR_REWARDS] = n_step_rewards
+
+
+class VectorRewardBuffer:
+  """
+  Replay buffer rewriting, when sampling, the rewards as the vector rewards
+  scalarized with the current `weights`
+  """
+  weights = None
+
+  def sample(self, num_items: int, policy_id = None, **kwargs):
+    batch = super().sample(num_items, policy_id = policy_id, **kwargs)
+    if batch is not None and self.weights is not None:
+      for policy_batch in batch.policy_batches.values():
+        if VECTOR_REWARDS in policy_batch:
+          policy_batch[SampleBatch.REWARDS] = (
+            policy_batch[VECTOR_REWARDS] @ self.weights
+          ).astype(policy_batch[SampleBatch.REWARDS].dtype)
+    return batch
+
+
+class VectorRewardReplayBuffer(VectorRewardBuffer, MultiAgentReplayBuffer):
+  pass
+
+
+class VectorRewardPrioritizedReplayBuffer(
+    VectorRewardBuffer, MultiAgentPrioritizedReplayBuffer
+  ):
+  pass
 
 
 class _RayHost:
@@ -85,6 +149,11 @@ class RayLearner(MORLDLearner):
     "SAC": LearnerCapabilities(False, False, False, False, False),
     "PPO": LearnerCapabilities(True, False, False, False, False)
   }
+  # vector reward buffers replacing the Ray replay buffers
+  vector_buffers = {
+    "MultiAgentReplayBuffer": VectorRewardReplayBuffer,
+    "MultiAgentPrioritizedReplayBuffer": VectorRewardPrioritizedReplayBuffer
+  }
 
   def __init__(
       self,
@@ -100,7 +169,8 @@ class RayLearner(MORLDLearner):
       device = "auto",
       parent_rng: np.random.Generator = None,
       learner_config: dict = None,
-      env_config: dict = None
+      env_config: dict = None,
+      vector_buffer: bool = False
     ):
     super().__init__(weights, scalarization_method, ref_point, gamma)
     # the reward is scalarized inside the environment by a weighted sum
@@ -110,6 +180,9 @@ class RayLearner(MORLDLearner):
       raise ValueError(f"Unsupported Ray learner: {algorithm}")
     self.algorithm = algorithm
     self.capabilities = self.capabilities_table[algorithm]
+    if vector_buffer and self.capabilities.on_policy:
+      raise ValueError(f"{algorithm} does not have a replay buffer")
+    self.vector_buffer = vector_buffer
     self.env = env
     self.learner_config = deepcopy(learner_config or {})
     self.env_config = deepcopy(env_config or {})
@@ -158,11 +231,25 @@ class RayLearner(MORLDLearner):
     algo_config = self.generators[self.algorithm]().generate(
       env_config, learner_config
     )
+    # the replay buffer stores the vector rewards, scalarized when sampling
+    if self.vector_buffer:
+      buffer_config = dict(algo_config.replay_buffer_config)
+      buffer_type = buffer_config["type"]
+      if not isinstance(buffer_type, str):
+        buffer_type = buffer_type.__name__
+      if buffer_type not in self.vector_buffers:
+        raise ValueError(f"Unsupported replay buffer: {buffer_type}")
+      buffer_config["type"] = self.vector_buffers[buffer_type]
+      algo_config.training(replay_buffer_config = buffer_config)
+      algo_config.callbacks(VectorRewardCallbacks)
     # learner results are reported by MORL/D (otherwise Ray would write
     # them in `~/ray_results` at every training step)
-    return algo_config.build(
+    algo = algo_config.build(
       logger_creator = lambda config: NoopLogger(config, tempfile.gettempdir())
     )
+    if self.vector_buffer:
+      algo.local_replay_buffer.weights = self.weights.copy()
+    return algo
 
   def _policy_state(self) -> dict:
     """
@@ -226,8 +313,8 @@ class RayLearner(MORLDLearner):
   def set_weight(self, weights: np.ndarray, ref_point: np.ndarray = None):
     """
     Updates the learner weights and the scalarization of the training
-    environment (transitions already stored in a replay buffer keep the
-    reward scalarized with the previous weights)
+    environment and, with a vector buffer, of the stored transitions
+    (otherwise, they keep the reward scalarized with the previous weights)
     """
     super().set_weight(weights, ref_point)
     if self.algo is None:
@@ -235,6 +322,8 @@ class RayLearner(MORLDLearner):
     else:
       w = self.weights.copy()
       self.algo.workers.foreach_env(lambda env: env.set_weight(w))
+      if self.vector_buffer:
+        self.algo.local_replay_buffer.weights = w
 
   def snapshot(self) -> "RayLearner":
     snapshot = copy(self)
