@@ -340,6 +340,7 @@ class RayLearner(MORLDLearner):
     # being trained
     if self.vector_buffer:
       self.algo.local_replay_buffer.weights = self.weights.copy()
+    # `_counters` is a private Ray API (Ray is pinned to 2.20.0)
     target = self.algo._counters[NUM_ENV_STEPS_SAMPLED] + steps
     while self.algo._counters[NUM_ENV_STEPS_SAMPLED] < target:
       self.algo.train()
@@ -459,7 +460,8 @@ class RayLearner(MORLDLearner):
       algo.local_replay_buffer, config, train_batch, train_results
     )
     # target networks are updated every `target_network_update_freq`
-    # sampled timesteps
+    # sampled timesteps (`_counters` is a private Ray API, Ray is pinned to
+    # 2.20.0)
     cur_ts = algo._counters[
       NUM_AGENT_STEPS_SAMPLED if count_by_agent_steps else NUM_ENV_STEPS_SAMPLED
     ]
