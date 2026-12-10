@@ -57,7 +57,7 @@ class RL4CCMORLD:
       env,
       eval_env = None,
       policy_name: str = "MOSACDiscrete",
-      policy_args: dict = {},
+      policy_args: dict = None,
       pop_size: int = 6,
       exchange_every: int = 500,
       neighborhood_size: int = 1,
@@ -92,6 +92,8 @@ class RL4CCMORLD:
       raise ValueError(f"Unsupported evaluation mode: {evaluation_mode}")
     if not 0 <= neighborhood_size < pop_size:
       raise ValueError("`neighborhood_size` must be in [0, pop_size)")
+    if policy_args is None:
+      policy_args = {}
     self.env = env
     self.eval_env = eval_env
     self.policy_name = policy_name
@@ -681,11 +683,13 @@ class RL4CCMORLD:
     # the default wandb step is not the number of environment steps
     wandb.define_metric("*", step_metric = "global_step")
 
-  def register_additional_config(self, conf: dict = {}):
+  def register_additional_config(self, conf: dict = None):
     """
     Registers additional config parameters to wandb (`total_timesteps`
     changes at every iteration)
     """
+    if conf is None:
+      conf = {}
     wandb.config.update(conf, allow_val_change = True)
 
   def close_wandb(self):
