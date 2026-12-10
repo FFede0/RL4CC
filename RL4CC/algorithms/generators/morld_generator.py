@@ -15,14 +15,13 @@ limitations under the License.
 """
 from RL4CC.utilities.generators import _compute_num_steps_per_episode
 from RL4CC.algorithms.generators import MORLAlgorithmGenerator
-from RL4CC.algorithms.morld import RL4CCMORLD
+from RL4CC.algorithms.morld import RL4CCMORLD, default_policy_name
 from RL4CC.algorithms.morld_learners import (
   BaselinesLearner, LearnerCapabilities
 )
 from RL4CC.algorithms.morld_ray_learner import RayLearner
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
-from gymnasium.spaces import Discrete
 from copy import deepcopy
 import numpy as np
 import os
@@ -269,7 +268,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       self._convert_ray_training_parameters(all_params)
       return
     training_params = all_params.pop("training", {})
-    # learner-specific keys (MOSAC is the default MORL/D learner)
+    # learner-specific keys (MOSAC and MOSACDiscrete share the same keys)
     if policy_name not in self._policy_keys:
       raise ValueError(f"Unsupported `policy_name`: {policy_name}")
     policy_keys = self._policy_keys[policy_name]
@@ -360,14 +359,11 @@ class MORLDGenerator(MORLAlgorithmGenerator):
       all_params.get("evaluation", {}).get("evaluation_config"),
       exp_logdir
     )
-    # discrete action spaces require the discrete version of the default
-    # MORL/D learner (MOSAC)
-    if "policy_name" not in morl_config and isinstance(
-        env.action_space, Discrete
-      ):
-      morl_config["policy_name"] = "MOSACDiscrete"
+    # default MORL/D learner (MOSAC, or its discrete version)
+    policy_name = morl_config.setdefault(
+      "policy_name", default_policy_name(env.action_space)
+    )
     # the MORL/D components must be supported by the learner
-    policy_name = morl_config.get("policy_name", "MOSAC")
     validate_capabilities(
       policy_name, learner_capabilities(policy_name), morl_config
     )

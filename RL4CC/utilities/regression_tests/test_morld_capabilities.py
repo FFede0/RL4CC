@@ -1,10 +1,14 @@
 from RL4CC.algorithms.generators.morld_generator import (
   MORLDGenerator, learner_capabilities, validate_capabilities
 )
+from RL4CC.algorithms.morld import RL4CCMORLD, default_policy_name
 from RL4CC.algorithms.morld_learners import LearnerCapabilities
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
+from gymnasium.spaces import Box, Discrete
 from typing import Tuple
+import mo_gymnasium as mo_gym
+import numpy as np
 import tempfile
 
 
@@ -223,6 +227,31 @@ def test_generator(logger: Logger) -> bool:
   return passed
 
 
+def test_default_learner(logger: Logger) -> bool:
+  """
+  Checks that the default learner is `MOSACDiscrete` for discrete action
+  spaces and `MOSAC` otherwise, also when `RL4CCMORLD` is built directly
+  """
+  passed = True
+  spaces = {
+    "MOSACDiscrete": Discrete(3),
+    "MOSAC": Box(-1, 1, shape = (1,), dtype = np.float32)
+  }
+  for expected, space in spaces.items():
+    if default_policy_name(space) != expected:
+      logger.err(f"wrong default learner for {space}")
+      passed = False
+  env = mo_gym.make("mo-mountaincarcontinuous-v0")
+  algo = RL4CCMORLD(
+    env, eval_env = env, pop_size = 2, neighborhood_size = 1, log = False
+  )
+  if algo.policy_name != "MOSAC":
+    logger.err(f"wrong default learner for {env}: {algo.policy_name}")
+    passed = False
+  algo.close_wandb()
+  return passed
+
+
 def main() -> Tuple[int, int]:
   logger = Logger(name="RL4CC-RegressionTests-MORLDCapabilities")
   num_passed_tests = 0
@@ -235,7 +264,12 @@ def main() -> Tuple[int, int]:
     logger.log(f"test_allowed({policy_name})")
     num_passed_tests += int(test_allowed(logger, policy_name))
     total_num_tests += 1
-  for test in [test_scalar_buffer, test_unknown_learner, test_generator]:
+  for test in [
+      test_scalar_buffer,
+      test_unknown_learner,
+      test_generator,
+      test_default_learner
+    ]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
     total_num_tests += 1

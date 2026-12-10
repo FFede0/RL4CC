@@ -25,6 +25,7 @@ from morl_baselines.common.utils import nearest_neighbors
 from morl_baselines.common.weights import (
   equally_spaced_weights, random_weights
 )
+from gymnasium.spaces import Discrete
 from typing import Callable, List
 import numpy as np
 import inspect
@@ -33,6 +34,14 @@ import torch
 import wandb
 import time
 import os
+
+
+def default_policy_name(action_space) -> str:
+  """
+  Returns the default MORL/D learner for the given action space (the
+  discrete version of MOSAC if the action space is discrete)
+  """
+  return "MOSACDiscrete" if isinstance(action_space, Discrete) else "MOSAC"
 
 
 def _stop_learners(learners: List[MORLDLearner]):
@@ -56,7 +65,7 @@ class RL4CCMORLD:
       self,
       env,
       eval_env = None,
-      policy_name: str = "MOSACDiscrete",
+      policy_name: str = None,
       policy_args: dict = None,
       pop_size: int = 6,
       exchange_every: int = 500,
@@ -92,6 +101,8 @@ class RL4CCMORLD:
       raise ValueError(f"Unsupported evaluation mode: {evaluation_mode}")
     if not 0 <= neighborhood_size < pop_size:
       raise ValueError("`neighborhood_size` must be in [0, pop_size)")
+    if policy_name is None:
+      policy_name = default_policy_name(env.action_space)
     if policy_args is None:
       policy_args = {}
     self.env = env
