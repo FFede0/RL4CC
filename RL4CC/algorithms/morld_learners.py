@@ -286,8 +286,9 @@ class BaselinesLearner(MORLDLearner):
         logits = policy.actor(obs.unsqueeze(0))
         return logits.argmax(dim = 1)[0].cpu().numpy()
       mean, _ = policy.actor(obs.unsqueeze(0))
-      mean = torch.tanh(mean) * policy.actor.action_scale + \
-        policy.actor.action_bias
+      mean = (
+        torch.tanh(mean) * policy.actor.action_scale + policy.actor.action_bias
+      )
       return mean[0].cpu().numpy()
 
   def get_params(self) -> dict:
