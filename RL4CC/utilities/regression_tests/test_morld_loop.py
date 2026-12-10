@@ -15,7 +15,8 @@ import torch
 class FakeLearner(MORLDLearner):
   """
   Deterministic learner: its discounted vector return is
-  `weights * (1 + trained steps)`; all the calls are recorded in `calls`
+  `weights * (1 + trained steps)`; all the calls are recorded in `calls`,
+  and the weights and reference points it receives in `weight_updates`
   """
   capabilities = LearnerCapabilities(False, False, False, False, False)
 
@@ -34,6 +35,11 @@ class FakeLearner(MORLDLearner):
     self.id = id
     self.calls = calls
     self.steps = 0
+    self.weight_updates = []
+
+  def set_weight(self, weights: np.ndarray, ref_point: np.ndarray = None):
+    super().set_weight(weights, ref_point)
+    self.weight_updates.append((self.weights.copy(), copy(self.ref_point)))
 
   def train(self, steps: int, global_step: int = None):
     self.calls.append(("train", self.id, steps, global_step))
@@ -423,6 +429,115 @@ def test_mosac_discrete_shared_buffer(logger: Logger) -> bool:
   return passed
 
 
+def test_psa_step(logger: Logger) -> bool:
+  """
+  PSA multiplies each weight by `1 + delta_adapt` where the member is not
+  worse than the closest non-dominated evaluation (ignoring its own) and
+  divides it otherwise, keeping the weights on the simplex
+  """
+  algo = make_algo(weight_adaptation_method = "PSA", delta_adapt = 0.2)
+  algo.weights = np.array(
+    [[.5, .5], [.3, .7], [.8, .2]], dtype = np.float32
+  )
+  algo.archive_evaluations = [np.array([1., 2.]), np.array([3., 0.])]
+  algo._adapt_weights_psa(
+    [np.array([1.5, 1.5]), np.array([1., 2.]), np.array([3., 0.])]
+  )
+  expected = np.array([
+    [.5 * 1.2, .5 / 1.2],
+    [.3 / 1.2, .7 * 1.2],
+    [.8 * 1.2, .2 / 1.2]
+  ])
+  expected /= expected.sum(axis = 1, keepdims = True)
+  passed = (
+    on_simplex(algo.weights, 3) and
+    np.allclose(algo.weights, expected)
+  )
+  if not passed:
+    logger.err("failed test_psa_step()")
+  return passed
+
+
+def test_psa_loop(logger: Logger) -> bool:
+  """
+  With PSA, after every exchange the weights move on the simplex, every
+  member receives its new weights and the neighborhoods coincide with
+  `nearest_neighbors` on the new weights; without adaptation the weights
+  are never changed
+  """
+  algo = make_algo(
+    pop_size = 5,
+    neighborhood_size = 2,
+    weight_init_method = "random",
+    weight_adaptation_method = "PSA",
+    delta_adapt = 0.3
+  )
+  initial_weights = algo.weights.copy()
+  initial_neighborhoods = algo.neighborhoods
+  algo.train(total_timesteps = 40)
+  expected = [
+    nearest_neighbors(
+      n = 2,
+      current_weight = w,
+      all_weights = algo.weights,
+      dist_metric = lambda a, b: np.sum(np.square(a - b))
+    ) for w in algo.weights
+  ]
+  passed = (
+    on_simplex(algo.weights, 5) and
+    not np.allclose(algo.weights, initial_weights) and
+    algo.neighborhoods == expected and
+    algo.neighborhoods != initial_neighborhoods and
+    all(
+      len(m.weight_updates) == 4 and
+      np.allclose(m.weight_updates[-1][0], w) and
+      np.allclose(m.weights, w)
+      for m, w in zip(algo.population, algo.weights)
+    )
+  )
+  algo = make_algo()
+  initial_weights = algo.weights.copy()
+  algo.train(total_timesteps = 40)
+  passed = (
+    passed and
+    np.array_equal(algo.weights, initial_weights) and
+    all(len(m.weight_updates) == 0 for m in algo.population)
+  )
+  if not passed:
+    logger.err("failed test_psa_loop()")
+  return passed
+
+
+def test_tch_ref_points(logger: Logger) -> bool:
+  """
+  With `tch`, after every exchange the reference points move to the
+  componentwise maximum of their value and of the archived evaluations,
+  and every member receives its reference point
+  """
+  algo = make_algo(scalarization_method = "tch")
+  initial = algo.ref_points.copy()
+  algo.train(total_timesteps = 30)
+  best = np.max(np.array(algo.archive_evaluations), axis = 0)
+  passed = (
+    np.allclose(initial, 0.) and
+    np.allclose(algo.ref_points, np.tile(best, (3, 1))) and
+    all(
+      len(m.weight_updates) == 3 and
+      np.allclose(m.ref_point, z) and
+      np.allclose(m.weights, w)
+      for m, z, w in zip(algo.population, algo.ref_points, algo.weights)
+    )
+  )
+  # an ideal point better than the observed returns is kept
+  ideal = np.array([100., 100.])
+  algo = make_algo(scalarization_method = "tch", ideal_point = ideal)
+  algo.train(total_timesteps = 30)
+  passed = passed and np.allclose(algo.ref_points, np.tile(ideal, (3, 1)))
+  if not passed:
+    logger.err("failed test_tch_ref_points()")
+  return passed
+
+
 def main() -> Tuple[int, int]:
   logger = Logger(name="RL4CC-RegressionTests-MORLDLoop")
   tests = [
@@ -435,7 +550,10 @@ def main() -> Tuple[int, int]:
     test_save_load,
     test_shared_buffer,
     test_update_passes,
-    test_mosac_discrete_shared_buffer
+    test_mosac_discrete_shared_buffer,
+    test_psa_step,
+    test_psa_loop,
+    test_tch_ref_points
   ]
   num_passed_tests = 0
   for test in tests:

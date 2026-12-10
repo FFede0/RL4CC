@@ -64,6 +64,8 @@ class RL4CCMORLD:
       shared_buffer: bool = False,
       update_passes: int = None,
       weight_init_method: str = "uniform",
+      weight_adaptation_method: str = None,
+      delta_adapt: float = 0.1,
       scalarization_method: str = "ws",
       evaluation_mode: str = "ser",
       ideal_point: np.ndarray = None,
@@ -79,6 +81,12 @@ class RL4CCMORLD:
     ):
     if weight_init_method not in ("uniform", "random"):
       raise ValueError(f"Unsupported weight init method: {weight_init_method}")
+    if weight_adaptation_method not in (None, "PSA"):
+      raise ValueError(
+        f"Unsupported weight adaptation method: {weight_adaptation_method}"
+      )
+    if delta_adapt <= 0:
+      raise ValueError("`delta_adapt` must be positive")
     if evaluation_mode not in ("ser", "esr"):
       raise ValueError(f"Unsupported evaluation mode: {evaluation_mode}")
     if not 0 <= neighborhood_size < pop_size:
@@ -92,6 +100,8 @@ class RL4CCMORLD:
     self.neighborhood_size = neighborhood_size
     self.shared_buffer = shared_buffer
     self.weight_init_method = weight_init_method
+    self.weight_adaptation_method = weight_adaptation_method
+    self.delta_adapt = delta_adapt
     self.scalarization_method = scalarization_method
     self.evaluation_mode = evaluation_mode
     self.gamma = gamma
@@ -282,12 +292,15 @@ class RL4CCMORLD:
     self.archive_members = members
     self.archive_evaluations = evaluations
 
-  def _evaluate_and_archive(self, eval_env, ref_point: np.ndarray):
+  def _evaluate_and_archive(
+      self, eval_env, ref_point: np.ndarray
+    ) -> List[np.ndarray]:
     """
     Evaluates the population, updates the Pareto archive and logs its
-    metrics
+    metrics; returns the evaluations of the population
     """
-    self._update_archive(self._evaluate_all(eval_env))
+    evals = self._evaluate_all(eval_env)
+    self._update_archive(evals)
     if self.log:
       log_all_multi_policy_metrics(
         self.archive_evaluations,
@@ -299,9 +312,10 @@ class RL4CCMORLD:
         ),
         ref_front = self.eval_params.get("known_pareto_front")
       )
+    return evals
 
   # --------------------------------------------------------------------------
-  # Algorithm 3, lines 4 and 7
+  # Algorithm 3, lines 4, 7 and 14
   # --------------------------------------------------------------------------
   @staticmethod
   def _squared_distance(a: np.ndarray, b: np.ndarray) -> float:
@@ -342,7 +356,70 @@ class RL4CCMORLD:
           learner.extra_update(self.global_step)
 
   # --------------------------------------------------------------------------
-  # Algorithm 3, lines 2-12 and 16
+  # Algorithm 3, lines 13-14
+  # --------------------------------------------------------------------------
+  def _closest_non_dominated(self, evaluation: np.ndarray) -> np.ndarray:
+    """
+    Returns the archived evaluation closest to `evaluation`, ignoring the
+    evaluations whose squared distance is at most 0.01 (the same policy,
+    as in MORL-Baselines); None if there is no such evaluation
+    """
+    closest = None
+    closest_distance = np.inf
+    for e in self.archive_evaluations:
+      distance = self._squared_distance(evaluation, e)
+      if closest_distance > distance > 0.01:
+        closest = e
+        closest_distance = distance
+    return closest
+
+  def _adapt_weights_psa(self, evals: List[np.ndarray]):
+    """
+    Pareto simulated annealing (Czyzzak and Jaszkiewicz, 1998): the
+    weights of each member are multiplied by `1 + delta_adapt` on the
+    objectives where its evaluation is not worse than the closest
+    non-dominated one, divided by `1 + delta_adapt` on the others, and
+    normalized to sum to 1
+    """
+    weights = self.weights.astype(np.float64)
+    for i, e in enumerate(evals):
+      closest = self._closest_non_dominated(e)
+      if closest is not None:
+        weights[i] *= np.where(
+          e >= closest, 1 + self.delta_adapt, 1 / (1 + self.delta_adapt)
+        )
+    self.weights = (weights / weights.sum(axis = 1, keepdims = True)).astype(
+      np.float32
+    )
+
+  def _adapt_ref_points(self):
+    """
+    Moves the reference point of every member to the componentwise maximum
+    of its current value and of the archived evaluations
+    """
+    best = np.max(np.array(self.archive_evaluations), axis = 0)
+    self.ref_points = np.maximum(self.ref_points, best).astype(np.float32)
+
+  def _adapt(self, evals: List[np.ndarray]):
+    """
+    Adapts the weights (with PSA) and the reference points (with `tch`),
+    passes them to the members and updates the neighborhoods
+    """
+    if self.weight_adaptation_method is None and self.ref_points is None:
+      return
+    if self.weight_adaptation_method == "PSA":
+      self._adapt_weights_psa(evals)
+      self._update_neighborhoods()
+    if self.ref_points is not None:
+      self._adapt_ref_points()
+    for i, learner in enumerate(self.population):
+      learner.set_weight(
+        self.weights[i].copy(),
+        None if self.ref_points is None else self.ref_points[i].copy()
+      )
+
+  # --------------------------------------------------------------------------
+  # Algorithm 3, lines 2-14 and 16
   # --------------------------------------------------------------------------
   def train(
       self,
@@ -380,7 +457,7 @@ class RL4CCMORLD:
       self.global_step += steps
       self.num_exchanges += 1
       self._extra_updates(i)
-      self._evaluate_and_archive(eval_env, ref_point)
+      self._adapt(self._evaluate_and_archive(eval_env, ref_point))
 
   # --------------------------------------------------------------------------
   # Algorithm 3, line 17
@@ -547,6 +624,8 @@ class RL4CCMORLD:
       "shared_buffer": self.shared_buffer,
       "update_passes": self.update_passes,
       "weight_init_method": self.weight_init_method,
+      "weight_adaptation_method": self.weight_adaptation_method,
+      "delta_adapt": self.delta_adapt,
       "project_name": self.project_name,
       "experiment_name": self.experiment_name,
       "seed": self.seed,
