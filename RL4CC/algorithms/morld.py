@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 from RL4CC.algorithms.morld_learners import BaselinesLearner, MORLDLearner
-from RL4CC.algorithms.morld_ray_policy import RayLearner
+from RL4CC.algorithms.morld_ray_learner import RayLearner
 from RL4CC.algorithms.morld_scalarization import scalarize
 
 from morl_baselines.common.evaluation import (

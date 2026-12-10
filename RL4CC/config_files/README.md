@@ -628,7 +628,7 @@ is informative and is required only to be absent by `utility_increment`.
    unsupported components.
 3. Register it: add it to the `policies` and `capabilities_table` of
    `BaselinesLearner` (MORL-Baselines learners) or to the `generators` and
-   `capabilities_table` of [`RayLearner`](../algorithms/morld_ray_policy.py)
+   `capabilities_table` of [`RayLearner`](../algorithms/morld_ray_learner.py)
    (Ray RLlib learners), so that `RL4CCMORLD` builds the population with it
    and `learner_capabilities` finds its capabilities; then add the
    translation of its RL4CC training keys to the

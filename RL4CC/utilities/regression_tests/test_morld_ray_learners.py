@@ -1,5 +1,5 @@
 from RL4CC.algorithms.generators.morld_generator import MORLDGenerator
-from RL4CC.algorithms.morld_ray_policy import RayLearner, VECTOR_REWARDS
+from RL4CC.algorithms.morld_ray_learner import RayLearner, VECTOR_REWARDS
 from RL4CC.environment.base_multiobjective_environment import (
   BaseMultiObjectiveEnvironment
 )

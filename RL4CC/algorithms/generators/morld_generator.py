@@ -19,7 +19,7 @@ from RL4CC.algorithms.morld import RL4CCMORLD
 from RL4CC.algorithms.morld_learners import (
   BaselinesLearner, LearnerCapabilities
 )
-from RL4CC.algorithms.morld_ray_policy import RayLearner
+from RL4CC.algorithms.morld_ray_learner import RayLearner
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from gymnasium.spaces import Discrete

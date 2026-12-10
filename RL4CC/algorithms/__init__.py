@@ -26,7 +26,7 @@ except ImportError:
 # generator uses the learners)
 try:
   import RL4CC.algorithms.generators
-  import RL4CC.algorithms.morld_ray_policy
+  import RL4CC.algorithms.morld_ray_learner
 except ImportError as error:
   from RL4CC.log_and_report.rl4cc_logger import Logger
   Logger(name = "RL4CC-Algorithms").warn(
