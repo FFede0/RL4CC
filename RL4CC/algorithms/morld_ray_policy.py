@@ -72,6 +72,7 @@ def make_scalarized_env(env_config: dict):
     )
   return LinearReward(env, weight = weights)
 
+
 register_env("MORLDScalarizedEnvironment", make_scalarized_env)
 
 

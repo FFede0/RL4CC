@@ -155,9 +155,7 @@ class RL4CCMORLD:
     if self.log:
       self._setup_wandb(wandb_entity)
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, line 1
-  # --------------------------------------------------------------------------
   def _init_weights(self) -> np.ndarray:
     """
     Returns `pop_size` weight vectors on the simplex, equally spaced
@@ -221,9 +219,7 @@ class RL4CCMORLD:
         )
     return population
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, line 5
-  # --------------------------------------------------------------------------
   def _init_buffers(self):
     """
     With `shared_buffer`, all the members use the buffer of the first one
@@ -234,9 +230,7 @@ class RL4CCMORLD:
       for learner in self.population:
         learner.set_buffer(buffer)
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, lines 2-3 and 11-12
-  # --------------------------------------------------------------------------
   def _eval_episodes(self, learner: MORLDLearner) -> int:
     """
     Returns the number of episodes of each evaluation of `learner`: the
@@ -318,9 +312,7 @@ class RL4CCMORLD:
       )
     return evals
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, lines 4, 7 and 14
-  # --------------------------------------------------------------------------
   @staticmethod
   def _squared_distance(a: np.ndarray, b: np.ndarray) -> float:
     return np.sum(np.square(a - b))
@@ -346,9 +338,7 @@ class RL4CCMORLD:
     self.current_member = (i + 1) % self.pop_size
     return i
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, line 10
-  # --------------------------------------------------------------------------
   def _extra_updates(self, selected: int):
     """
     Performs `update_passes` updates of every other member whose buffer is
@@ -359,9 +349,7 @@ class RL4CCMORLD:
         if i != selected and len(learner.get_buffer()) > 0:
           learner.extra_update(self.global_step)
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, lines 13-14
-  # --------------------------------------------------------------------------
   def _closest_non_dominated(self, evaluation: np.ndarray) -> np.ndarray:
     """
     Returns the archived evaluation closest to `evaluation`, ignoring the
@@ -427,9 +415,7 @@ class RL4CCMORLD:
         None if self.ref_points is None else self.ref_points[i].copy()
       )
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, line 15
-  # --------------------------------------------------------------------------
   def _cooperate(self, selected: int):
     """
     Cooperation between the selected member and its neighbors (the shared
@@ -455,9 +441,7 @@ class RL4CCMORLD:
       if n > selected:
         self.population[n].set_params(params)
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, lines 2-16
-  # --------------------------------------------------------------------------
   def train(
       self,
       eval_env = None,
@@ -497,9 +481,7 @@ class RL4CCMORLD:
       self._adapt(self._evaluate_and_archive(eval_env, ref_point))
       self._cooperate(i)
 
-  # --------------------------------------------------------------------------
   # Algorithm 3, line 17
-  # --------------------------------------------------------------------------
   def _closest_member(self, w: np.ndarray = None) -> MORLDLearner:
     """
     Returns the population member whose weights are closest to `w`
@@ -582,9 +564,7 @@ class RL4CCMORLD:
       obs.detach().cpu().numpy(), w, greedy = True
     )
 
-  # --------------------------------------------------------------------------
   # checkpoints
-  # --------------------------------------------------------------------------
   def save(
       self,
       save_dir: str = "weights/",
@@ -644,9 +624,7 @@ class RL4CCMORLD:
     self.num_exchanges = state["num_exchanges"]
     self.current_member = state["current_member"]
 
-  # --------------------------------------------------------------------------
   # logging
-  # --------------------------------------------------------------------------
   def get_config(self) -> dict:
     """
     Returns the algorithm configuration (the environment may not be
