@@ -26,6 +26,9 @@ def main():
   passed, total = regression_tests.test_morld_capabilities.main()
   num_passed_tests += passed
   total_num_tests += total
+  passed, total = regression_tests.test_morld_utility_wrapper.main()
+  num_passed_tests += passed
+  total_num_tests += total
   # training experiment
   passed, total = regression_tests.test_training_experiment.main()
   num_passed_tests += passed

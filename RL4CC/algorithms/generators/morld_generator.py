@@ -50,6 +50,9 @@ def validate_capabilities(
   """
   shared_buffer = morl_config.get("shared_buffer", False)
   psa = morl_config.get("weight_adaptation_method") == "PSA"
+  utility_increment = morl_config.get("policy_args", {}).get(
+    "utility_increment", False
+  )
   # the experience of on-policy learners is discarded after each update
   if shared_buffer and capabilities.on_policy:
     raise ValueError(
@@ -57,14 +60,33 @@ def validate_capabilities(
       "`on_policy`"
     )
   # the Tchebycheff scalarization is not linear, so it must be applied to
-  # the (episodic) return rather than to each reward
-  if morl_config.get(
-      "scalarization_method", "ws"
-    ) == "tch" and not capabilities.episodic_scalarization:
+  # the (episodic) return rather than to each reward, or to the accrued
+  # return through the utility increments
+  if morl_config.get("scalarization_method", "ws") == "tch" and not (
+      capabilities.episodic_scalarization or utility_increment
+    ):
     raise ValueError(
       f"`scalarization_method = tch` requires `episodic_scalarization`, "
-      f"which {policy_name} does not have"
+      f"which {policy_name} does not have, or `utility_increment`"
     )
+  # the utility increments replace the scalar reward of the learner
+  if utility_increment:
+    for capability in ("vector_critic", "episodic_scalarization"):
+      if getattr(capabilities, capability):
+        raise ValueError(
+          f"`utility_increment` requires a learner trained on scalar "
+          f"rewards, but {policy_name} has `{capability}`"
+        )
+    # the stored increments depend on the weights and on the reference
+    # point, and cannot be rescalarized from the vector rewards
+    if (psa or shared_buffer) and not capabilities.on_policy:
+      component = (
+        "`weight_adaptation_method = PSA`" if psa else "`shared_buffer`"
+      )
+      raise ValueError(
+        f"`utility_increment` does not support {component} with the "
+        f"off-policy learner {policy_name}"
+      )
   # off-policy buffers storing scalar rewards would keep the transitions
   # scalarized with the weights used when they were collected
   if (psa or shared_buffer) and not capabilities.on_policy and (

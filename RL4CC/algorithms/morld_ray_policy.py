@@ -17,6 +17,9 @@ from RL4CC.algorithms.generators.dqn_config_generator import DQNConfigGenerator
 from RL4CC.algorithms.generators.ppo_config_generator import PPOConfigGenerator
 from RL4CC.algorithms.generators.sac_config_generator import SACConfigGenerator
 from RL4CC.algorithms.morld_learners import LearnerCapabilities, MORLDLearner
+from RL4CC.algorithms.morld_utility_wrapper import (
+  AccruedReturnObservation, UtilityIncrementReward
+)
 
 from mo_gymnasium.wrappers import LinearReward
 from ray.rllib.algorithms.callbacks import DefaultCallbacks
@@ -44,18 +47,30 @@ import tempfile
 import weakref
 
 
-def make_scalarized_env(env_config: dict) -> LinearReward:
+def make_scalarized_env(env_config: dict):
   """
   Builds the multi-objective environment `mo_env_name` returning the
-  weighted sum of its rewards (the reward vector is stored in
+  weighted sum of its rewards or, with `utility_increment`, the increment
+  of the utility of the accrued return (the reward vector is stored in
   `info["vector_reward"]`)
   """
   env_config = dict(env_config)
   env_name = env_config.pop("mo_env_name")
   weights = np.array(env_config.pop("weights"), dtype = np.float32)
-  return LinearReward(
-    mo_gym.make(env_name, env_config = env_config), weight = weights
-  )
+  utility_increment = env_config.pop("utility_increment", False)
+  scalarization_method = env_config.pop("scalarization_method", "ws")
+  ref_point = env_config.pop("ref_point", None)
+  gamma = env_config.pop("gamma", None)
+  env = mo_gym.make(env_name, env_config = env_config)
+  if utility_increment:
+    return UtilityIncrementReward(
+      env,
+      weight = weights,
+      scalarization_method = scalarization_method,
+      ref_point = ref_point,
+      gamma = gamma
+    )
+  return LinearReward(env, weight = weights)
 
 register_env("MORLDScalarizedEnvironment", make_scalarized_env)
 
@@ -144,7 +159,8 @@ class _RayHost:
 class RayLearner(MORLDLearner):
   """
   MORL/D learner based on a single-objective Ray RLlib algorithm trained
-  on the scalarized rewards
+  on the scalarized rewards (with `utility_increment`, on the increments of
+  the utility of the accrued return, which is appended to the observation)
   """
   generators = {
     "DQN": DQNConfigGenerator,
@@ -179,19 +195,29 @@ class RayLearner(MORLDLearner):
       parent_rng: np.random.Generator = None,
       learner_config: dict = None,
       env_config: dict = None,
-      vector_buffer: bool = False
+      vector_buffer: bool = False,
+      utility_increment: bool = False
     ):
     super().__init__(weights, scalarization_method, ref_point, gamma)
-    # the reward is scalarized inside the environment by a weighted sum
-    if scalarization_method != "ws":
-      raise ValueError("Ray learners support only `scalarization_method = ws`")
+    # the reward is scalarized inside the environment by a weighted sum,
+    # unless it is the increment of the utility of the accrued return
+    if scalarization_method != "ws" and not utility_increment:
+      raise ValueError(
+        "Ray learners support `scalarization_method = ws` only without "
+        "`utility_increment`"
+      )
     if algorithm not in self.capabilities_table:
       raise ValueError(f"Unsupported Ray learner: {algorithm}")
     self.algorithm = algorithm
     self.capabilities = self.capabilities_table[algorithm]
     if vector_buffer and self.capabilities.on_policy:
       raise ValueError(f"{algorithm} does not have a replay buffer")
+    # the stored increments depend on the weights and on the reference
+    # point, and cannot be rescalarized linearly
+    if vector_buffer and utility_increment:
+      raise ValueError("`utility_increment` does not support `vector_buffer`")
     self.vector_buffer = vector_buffer
+    self.utility_increment = utility_increment
     self.env = env
     self.learner_config = deepcopy(learner_config or {})
     self.env_config = deepcopy(env_config or {})
@@ -206,10 +232,13 @@ class RayLearner(MORLDLearner):
       "algorithm": algorithm,
       "env": env,
       "weights": self.weights.copy(),
+      "scalarization_method": scalarization_method,
+      "ref_point": deepcopy(self.ref_point),
       "gamma": gamma,
       "seed": seed,
       "learner_config": learner_config,
-      "env_config": env_config
+      "env_config": env_config,
+      "utility_increment": utility_increment
     })
     # the Ray algorithm is stopped by `stop`, when the learner is garbage
     # collected or when the interpreter exits (at most once)
@@ -237,6 +266,16 @@ class RayLearner(MORLDLearner):
       **{k: v for k, v in self.env_config.items() if k != "env_name"},
       "weights": self.weights.tolist()
     }
+    # the increments are discounted by the learner with the same `gamma`
+    if self.utility_increment:
+      env_config.update({
+        "utility_increment": True,
+        "scalarization_method": self.scalarization_method,
+        "ref_point": (
+          None if self.ref_point is None else self.ref_point.tolist()
+        ),
+        "gamma": self.gamma
+      })
     algo_config = self.generators[self.algorithm]().generate(
       env_config, learner_config
     )
@@ -308,6 +347,21 @@ class RayLearner(MORLDLearner):
     with self._acting() as learner:
       return learner.algo.compute_single_action(obs, explore = not greedy)
 
+  def evaluate(
+      self,
+      env,
+      weights: np.ndarray = None,
+      num_episodes: int = 1,
+      greedy: bool = True
+    ):
+    """
+    Evaluates the learner as `MORLDLearner.evaluate`; with
+    `utility_increment`, the policy observes the accrued return
+    """
+    if self.utility_increment:
+      env = AccruedReturnObservation(env, self.gamma)
+    return super().evaluate(env, weights, num_episodes, greedy)
+
   def get_params(self) -> dict:
     return {"policy_state": deepcopy(self._policy_state())}
 
@@ -334,7 +388,11 @@ class RayLearner(MORLDLearner):
       self._host.loaded = None
     else:
       w = self.weights.copy()
-      self.algo.workers.foreach_env(lambda env: env.set_weight(w))
+      if self.utility_increment:
+        z = deepcopy(self.ref_point)
+        self.algo.workers.foreach_env(lambda env: env.set_weight(w, z))
+      else:
+        self.algo.workers.foreach_env(lambda env: env.set_weight(w))
       if self.vector_buffer:
         self.algo.local_replay_buffer.weights = w
 

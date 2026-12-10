@@ -464,7 +464,7 @@ The following keys can be set in the `training` section:
 | `weight_adaptation_method` | `null` | `null`, `PSA` | Pareto simulated annealing: after each evaluation, each weight is multiplied by `1 + delta_adapt` on the objectives where the evaluation of the member is not worse than the closest archived one (squared distance > 0.01), divided by `1 + delta_adapt` on the others, and normalized to sum to 1 |
 | `delta_adapt` | `0.1` | positive number | PSA step |
 | `scalarization_method` | `ws` | `ws`, `tch` | weighted sum, or weighted Tchebycheff distance from a reference point |
-| `ideal_point` | origin | reward vector | initial reference point of `tch`; after each evaluation it is moved to the componentwise maximum of its value and of the archived evaluations |
+| `ideal_point` | origin | reward vector | initial reference point of `tch`; after each evaluation it is moved to the componentwise maximum of its value and of the archived evaluations (it stays fixed with `utility_increment`) |
 | `evaluation_mode` | `ser` | `ser`, `esr` | scalarized expected return, or expected scalarized return (policies conditioned on the reward accrued during the episode) |
 | `shared_buffer` | `false` | boolean | all the members use the buffer of the first one |
 | `update_passes` | `10` if the learner has `extra_updates`, `0` otherwise | non-negative integer | passes of extra updates of the other members after each training turn |
@@ -543,6 +543,17 @@ weighted sum. In this case:
   transitions with the current weights of the learner being trained.
 - with `transfer`, the policy weights are copied and the target networks are
   synchronized with them.
+- with `training.policy_args.utility_increment: true`, the observation is
+  extended with the discounted reward vector accrued so far, `R_t`, and with
+  the current discount `gamma^t`, and the learner is trained on the
+  increments of the utility `u` (`ws` or `tch`) of the accrued return,
+  `(u(R_t + gamma^t r_t) - u(R_t)) / gamma^t`, whose discounted sum over
+  an episode is `u(G) - u(0)`. The learners thus maximize the expected
+  utility of the return (ESR, equal to SER with deterministic environments
+  and policies), and `scalarization_method: "tch"` can be used. With `ws`,
+  the increment is the weighted sum of the rewards. The reference point
+  stays equal to `ideal_point`, and `act` and `max_action` are not
+  supported, since the policies are conditioned on the accrued return.
 - the RLlib algorithms sample whole batches of experience (`PPO` samples
   `train_batch_size` timesteps at each training step), so that each turn
   exceeds `exchange_every` if it is not a multiple of the batch size; a
@@ -587,15 +598,21 @@ raises a `ValueError` naming the missing capability:
 | Configuration | Requires |
 | --- | --- |
 | `shared_buffer: true` | not `on_policy` |
-| `scalarization_method: "tch"` | `episodic_scalarization` |
+| `scalarization_method: "tch"` | `episodic_scalarization`, or `utility_increment` |
+| `utility_increment: true` | neither `vector_critic` nor `episodic_scalarization` |
+| `utility_increment: true` with `weight_adaptation_method: "PSA"` or `shared_buffer: true` | `on_policy` |
 | `weight_adaptation_method: "PSA"` or `shared_buffer: true` with an off-policy learner | `vector_buffer` |
 | `evaluation_mode: "esr"` | `episodic_scalarization` |
 | `update_passes` > 0 | `extra_updates` |
 
 Since the Tchebycheff scalarization is not linear, it must be applied to the
-episodic return: `scalarization_method: "tch"` can currently be used only
-with `EUPG`. `vector_critic` is informative and is not required by any
-component.
+episodic return: `scalarization_method: "tch"` can be used with `EUPG`, or
+with `DQN`, `SAC` and `PPO` trained on the utility increments
+(`utility_increment`, a Ray learner argument given in
+`training.policy_args`). The stored increments depend on the weights and on
+the reference point, so they cannot be rescalarized: `utility_increment`
+rejects PSA and the shared buffer with off-policy learners. `vector_critic`
+is informative and is required only to be absent by `utility_increment`.
 
 ###### How to add a learner
 

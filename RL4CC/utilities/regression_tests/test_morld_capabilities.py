@@ -35,6 +35,45 @@ RULES = {
       "PPO": "episodic_scalarization"
     }
   ),
+  "tch_utility_increment": (
+    {
+      "scalarization_method": "tch",
+      "policy_args": {"utility_increment": True}
+    },
+    {
+      "MOSACDiscrete": "vector_critic",
+      "MOSAC": "vector_critic",
+      "EUPG": "episodic_scalarization",
+      "DQN": None,
+      "SAC": None,
+      "PPO": None
+    }
+  ),
+  "psa_utility_increment": (
+    {
+      "weight_adaptation_method": "PSA",
+      "policy_args": {"utility_increment": True}
+    },
+    {
+      "MOSACDiscrete": "vector_critic",
+      "MOSAC": "vector_critic",
+      "EUPG": "episodic_scalarization",
+      "DQN": "off-policy",
+      "SAC": "off-policy",
+      "PPO": None
+    }
+  ),
+  "shared_buffer_utility_increment": (
+    {"shared_buffer": True, "policy_args": {"utility_increment": True}},
+    {
+      "MOSACDiscrete": "vector_critic",
+      "MOSAC": "vector_critic",
+      "EUPG": "on_policy",
+      "DQN": "off-policy",
+      "SAC": "off-policy",
+      "PPO": "on_policy"
+    }
+  ),
   "psa": (
     {"weight_adaptation_method": "PSA"},
     {

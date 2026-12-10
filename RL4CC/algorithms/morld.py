@@ -96,6 +96,8 @@ class RL4CCMORLD:
     self.eval_env = eval_env
     self.policy_name = policy_name
     self.policy_args = policy_args
+    # learners trained on the utility increments observe the accrued return
+    self.utility_increment = policy_args.get("utility_increment", False)
     self.pop_size = pop_size
     self.exchange_every = exchange_every
     self.neighborhood_size = neighborhood_size
@@ -404,15 +406,20 @@ class RL4CCMORLD:
 
   def _adapt(self, evals: List[np.ndarray]):
     """
-    Adapts the weights (with PSA) and the reference points (with `tch`),
-    passes them to the members and updates the neighborhoods
+    Adapts the weights (with PSA) and the reference points (with `tch`,
+    unless the learners are trained on the utility increments, whose
+    stored values depend on the reference point), passes them to the
+    members and updates the neighborhoods
     """
-    if self.weight_adaptation_method is None and self.ref_points is None:
+    adapt_ref_points = (
+      self.ref_points is not None and not self.utility_increment
+    )
+    if self.weight_adaptation_method is None and not adapt_ref_points:
       return
     if self.weight_adaptation_method == "PSA":
       self._adapt_weights_psa(evals)
       self._update_neighborhoods()
-    if self.ref_points is not None:
+    if adapt_ref_points:
       self._adapt_ref_points()
     for i, learner in enumerate(self.population):
       learner.set_weight(
@@ -523,11 +530,16 @@ class RL4CCMORLD:
   def _single_action_policy(self, w: np.ndarray) -> MORLDLearner:
     """
     Returns the archive policy for `w` to compute single actions (ESR
-    policies are conditioned on the accrued reward, which is not available)
+    policies and the policies trained on the utility increments are
+    conditioned on the accrued reward, which is not available)
     """
     if self.evaluation_mode == "esr":
       raise NotImplementedError(
         "Single actions are not supported with `evaluation_mode = esr`"
+      )
+    if self.utility_increment:
+      raise NotImplementedError(
+        "Single actions are not supported with `utility_increment`"
       )
     return self._archive_policy(w)
 
