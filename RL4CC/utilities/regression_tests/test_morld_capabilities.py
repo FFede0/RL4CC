@@ -63,8 +63,8 @@ RULES = {
       "MOSACDiscrete": None,
       "MOSAC": None,
       "EUPG": "extra_updates",
-      "DQN": "extra_updates",
-      "SAC": "extra_updates",
+      "DQN": None,
+      "SAC": None,
       "PPO": "extra_updates"
     }
   )

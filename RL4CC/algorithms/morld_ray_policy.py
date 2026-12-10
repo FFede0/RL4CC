@@ -20,10 +20,19 @@ from RL4CC.algorithms.morld_learners import LearnerCapabilities, MORLDLearner
 
 from mo_gymnasium.wrappers import LinearReward
 from ray.rllib.algorithms.callbacks import DefaultCallbacks
+from ray.rllib.execution.train_ops import (
+  multi_gpu_train_one_step, train_one_step
+)
 from ray.rllib.policy.sample_batch import SampleBatch
-from ray.rllib.utils.metrics import NUM_ENV_STEPS_SAMPLED
+from ray.rllib.utils.metrics import (
+  LAST_TARGET_UPDATE_TS, NUM_AGENT_STEPS_SAMPLED, NUM_ENV_STEPS_SAMPLED,
+  NUM_TARGET_UPDATES
+)
 from ray.rllib.utils.replay_buffers import (
   MultiAgentPrioritizedReplayBuffer, MultiAgentReplayBuffer
+)
+from ray.rllib.utils.replay_buffers.utils import (
+  sample_min_n_steps_from_buffer, update_priorities_in_replay_buffer
 )
 from ray.tune.registry import register_env
 from ray.tune.logger import NoopLogger
@@ -145,8 +154,8 @@ class RayLearner(MORLDLearner):
   # (on_policy, vector_buffer, vector_critic, extra_updates,
   #  episodic_scalarization)
   capabilities_table = {
-    "DQN": LearnerCapabilities(False, True, False, False, False),
-    "SAC": LearnerCapabilities(False, True, False, False, False),
+    "DQN": LearnerCapabilities(False, True, False, True, False),
+    "SAC": LearnerCapabilities(False, True, False, True, False),
     "PPO": LearnerCapabilities(True, False, False, False, False)
   }
   # vector reward buffers replacing the Ray replay buffers
@@ -358,7 +367,53 @@ class RayLearner(MORLDLearner):
     self.algo.local_replay_buffer = buffer
 
   def extra_update(self, global_step: int = None):
-    raise NotImplementedError("Ray learners do not support extra updates")
+    """
+    Performs a gradient update on a batch sampled from the replay buffer,
+    without sampling new timesteps, as in the training step of the Ray
+    DQN and SAC algorithms (the number of sampled timesteps, and thus the
+    exploration schedule, is the one of the algorithm, not `global_step`)
+    """
+    if not self.capabilities.extra_updates:
+      raise NotImplementedError(
+        f"{self.algorithm} does not support extra updates"
+      )
+    algo = self.algo
+    config = algo.config
+    # a shared vector buffer is sampled with the weights of the learner
+    # being updated
+    if self.vector_buffer:
+      algo.local_replay_buffer.weights = self.weights.copy()
+    count_by_agent_steps = config.count_steps_by == "agent_steps"
+    train_batch = sample_min_n_steps_from_buffer(
+      algo.local_replay_buffer,
+      config.train_batch_size,
+      count_by_agent_steps = count_by_agent_steps
+    )
+    post_fn = config.get("before_learn_on_batch") or (lambda b, *a: b)
+    train_batch = post_fn(train_batch, algo.workers, config)
+    if config.get("simple_optimizer") is True:
+      train_results = train_one_step(algo, train_batch)
+    else:
+      train_results = multi_gpu_train_one_step(algo, train_batch)
+    update_priorities_in_replay_buffer(
+      algo.local_replay_buffer, config, train_batch, train_results
+    )
+    # target networks are updated every `target_network_update_freq`
+    # sampled timesteps
+    cur_ts = algo._counters[
+      NUM_AGENT_STEPS_SAMPLED if count_by_agent_steps else NUM_ENV_STEPS_SAMPLED
+    ]
+    if (
+        cur_ts - algo._counters[LAST_TARGET_UPDATE_TS] >=
+          config.target_network_update_freq
+      ):
+      worker = algo.workers.local_worker()
+      to_update = worker.get_policies_to_train()
+      worker.foreach_policy_to_train(
+        lambda p, pid: pid in to_update and p.update_target()
+      )
+      algo._counters[NUM_TARGET_UPDATES] += 1
+      algo._counters[LAST_TARGET_UPDATE_TS] = cur_ts
 
   def save(self, save_buffer: bool = False) -> dict:
     return {

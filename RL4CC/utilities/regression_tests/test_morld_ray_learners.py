@@ -7,7 +7,9 @@ from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from typing import Tuple
 from ray.rllib.policy.sample_batch import SampleBatch
-from ray.rllib.utils.metrics import NUM_ENV_STEPS_SAMPLED
+from ray.rllib.utils.metrics import (
+  NUM_AGENT_STEPS_TRAINED, NUM_ENV_STEPS_SAMPLED, NUM_TARGET_UPDATES
+)
 import gymnasium as gym
 import mo_gymnasium as mo_gym
 import numpy as np
@@ -288,11 +290,46 @@ def test_shared_buffer(logger: Logger, algorithm: str) -> bool:
   return passed
 
 
-def test_morld_run(logger: Logger) -> bool:
+def test_extra_update(logger: Logger, algorithm: str) -> bool:
   """
-  Test that a short MORL/D run with DQN, PSA and a shared buffer finishes
-  without errors, with all the members storing their vector rewards in the
-  same buffer
+  Test that each extra update trains the networks on a batch sampled from
+  the buffer with the weights of the learner, without sampling new
+  timesteps, and updates the target networks as Ray does
+  """
+  learner = make_vector_learner(algorithm, 1)
+  learner.train(60)
+  counters = learner.algo._counters
+  sampled = counters[NUM_ENV_STEPS_SAMPLED]
+  trained = counters[NUM_AGENT_STEPS_TRAINED]
+  target_updates = counters[NUM_TARGET_UPDATES]
+  params = learner.get_params()
+  # weights left by another learner sharing the buffer
+  learner.get_buffer().weights = np.array([1.0, 0.0])
+  num_updates = 3
+  for _ in range(num_updates):
+    learner.extra_update(global_step = 1000)
+  batch_size = learner.algo.config.train_batch_size
+  # SAC updates its target networks at every update, DQN every
+  # `target_network_update_freq` sampled timesteps
+  expected_target_updates = target_updates + (
+    num_updates if algorithm == "SAC" else 0
+  )
+  passed = (
+    counters[NUM_ENV_STEPS_SAMPLED] == sampled and
+    counters[NUM_AGENT_STEPS_TRAINED] == trained + num_updates * batch_size and
+    counters[NUM_TARGET_UPDATES] == expected_target_updates and
+    not same_params(params, learner.get_params()) and
+    np.array_equal(learner.get_buffer().weights, learner.weights)
+  )
+  learner.stop()
+  if not passed:
+    logger.err(f"failed test_extra_update({algorithm})")
+  return passed
+
+
+def run_morld(update_passes: int):
+  """
+  Runs a short MORL/D experiment with DQN, PSA and a shared buffer
   """
   env_config = {
     "env_name": "MORLDVectorRewardEnvironment",
@@ -307,6 +344,7 @@ def test_morld_run(logger: Logger) -> bool:
       "exchange_every": 40,
       "weight_adaptation_method": "PSA",
       "shared_buffer": True,
+      "update_passes": update_passes,
       "train_batch_size": 16,
       "num_steps_sampled_before_learning_starts": 20,
       "seed": 4850
@@ -314,16 +352,47 @@ def test_morld_run(logger: Logger) -> bool:
     "rollouts": {"duration_per_worker": 10},
     "debugging": {"logger_config": {"wandb_log": False}}
   }
+  algo, eval_env, _ = MORLDGenerator().generate(
+    env_config, learner_config, exp_logdir = tempfile.gettempdir()
+  )
+  algo.train(eval_env, total_timesteps = 160)
+  return algo
+
+
+def test_morld_run(logger: Logger) -> bool:
+  """
+  Test that a short MORL/D run with DQN, PSA and a shared buffer finishes
+  without errors, with all the members storing their vector rewards in the
+  same buffer, and that `update_passes` increases the gradient updates of
+  the members but not their sampled timesteps
+  """
+  num_passes = 3
   try:
-    algo, eval_env, _ = MORLDGenerator().generate(
-      env_config, learner_config, exp_logdir = tempfile.gettempdir()
-    )
-    algo.train(eval_env, total_timesteps = 160)
+    algo = run_morld(update_passes = num_passes)
+    baseline = run_morld(update_passes = 0)
   except ValueError as e:
     logger.err(f"failed test_morld_run: {e}")
     return False
   buffer = algo.population[0].get_buffer()
+  # after each of the 4 exchanges, the member not trained (whose buffer is
+  # shared, hence not empty) performs `update_passes` extra updates
+  num_extra_updates = 4 // len(algo.population) * num_passes
+  batch_size = algo.population[0].algo.config.train_batch_size
+  same_sampled = all(
+    m.algo._counters[NUM_ENV_STEPS_SAMPLED] ==
+      b.algo._counters[NUM_ENV_STEPS_SAMPLED]
+    for m, b in zip(algo.population, baseline.population)
+  )
+  more_trained = all(
+    m.algo._counters[NUM_AGENT_STEPS_TRAINED] ==
+      b.algo._counters[NUM_AGENT_STEPS_TRAINED] +
+      num_extra_updates * batch_size
+    for m, b in zip(algo.population, baseline.population)
+  )
   passed = (
+    algo.update_passes == num_passes and
+    baseline.update_passes == 0 and
+    same_sampled and more_trained and
     algo.global_step == 160 and
     all(m.vector_buffer for m in algo.population) and
     all(m.get_buffer() is buffer for m in algo.population) and
@@ -333,7 +402,7 @@ def test_morld_run(logger: Logger) -> bool:
     ) and
     len(algo.archive_members) > 0
   )
-  for member in algo.population:
+  for member in algo.population + baseline.population:
     member.stop()
   if not passed:
     logger.err("failed test_morld_run")
@@ -356,9 +425,10 @@ def main() -> Tuple[int, int]:
       num_passed_tests += int(test_vector_rewards(logger, algorithm, n_step))
       total_num_tests += 1
   for algorithm in ["DQN", "SAC"]:
-    logger.log(f"test_shared_buffer({algorithm})")
-    num_passed_tests += int(test_shared_buffer(logger, algorithm))
-    total_num_tests += 1
+    for test in [test_shared_buffer, test_extra_update]:
+      logger.log(f"{test.__name__}({algorithm})")
+      num_passed_tests += int(test(logger, algorithm))
+      total_num_tests += 1
   for test in [test_no_vector_buffer, test_morld_run]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
