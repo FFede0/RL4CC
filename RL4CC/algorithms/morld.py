@@ -63,6 +63,7 @@ class RL4CCMORLD:
       neighborhood_size: int = 1,
       shared_buffer: bool = False,
       update_passes: int = None,
+      transfer: bool = False,
       weight_init_method: str = "uniform",
       weight_adaptation_method: str = None,
       delta_adapt: float = 0.1,
@@ -99,6 +100,7 @@ class RL4CCMORLD:
     self.exchange_every = exchange_every
     self.neighborhood_size = neighborhood_size
     self.shared_buffer = shared_buffer
+    self.transfer = transfer
     self.weight_init_method = weight_init_method
     self.weight_adaptation_method = weight_adaptation_method
     self.delta_adapt = delta_adapt
@@ -419,7 +421,35 @@ class RL4CCMORLD:
       )
 
   # --------------------------------------------------------------------------
-  # Algorithm 3, lines 2-14 and 16
+  # Algorithm 3, line 15
+  # --------------------------------------------------------------------------
+  def _cooperate(self, selected: int):
+    """
+    Cooperation between the selected member and its neighbors (the shared
+    buffer, if any, is set up once by `_init_buffers`)
+    """
+    if self.transfer:
+      self._transfer(selected)
+
+  def _transfer(self, selected: int):
+    """
+    During the first round, copies the networks of the selected member
+    (actor, critics and target networks) to its neighbors that have not
+    been trained yet; each member keeps its own optimizer and weights
+    """
+    # the number of exchanges is saved in the checkpoints, so the transfer
+    # is not activated again after a resume
+    if self.num_exchanges > self.pop_size:
+      return
+    params = self.population[selected].get_params()
+    for n in self.neighborhoods[selected]:
+      # with turn by turn selection, the members after the selected one
+      # have not been trained yet
+      if n > selected:
+        self.population[n].set_params(params)
+
+  # --------------------------------------------------------------------------
+  # Algorithm 3, lines 2-16
   # --------------------------------------------------------------------------
   def train(
       self,
@@ -458,6 +488,7 @@ class RL4CCMORLD:
       self.num_exchanges += 1
       self._extra_updates(i)
       self._adapt(self._evaluate_and_archive(eval_env, ref_point))
+      self._cooperate(i)
 
   # --------------------------------------------------------------------------
   # Algorithm 3, line 17
@@ -623,6 +654,7 @@ class RL4CCMORLD:
       "neighborhood_size": self.neighborhood_size,
       "shared_buffer": self.shared_buffer,
       "update_passes": self.update_passes,
+      "transfer": self.transfer,
       "weight_init_method": self.weight_init_method,
       "weight_adaptation_method": self.weight_adaptation_method,
       "delta_adapt": self.delta_adapt,

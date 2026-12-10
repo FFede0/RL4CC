@@ -15,8 +15,9 @@ import torch
 class FakeLearner(MORLDLearner):
   """
   Deterministic learner: its discounted vector return is
-  `weights * (1 + trained steps)`; all the calls are recorded in `calls`,
-  and the weights and reference points it receives in `weight_updates`
+  `weights * (1 + trained steps)`; all the calls are recorded in `calls`
+  (`set_params` with the number of weight updates received so far), and
+  the weights and reference points it receives in `weight_updates`
   """
   capabilities = LearnerCapabilities(False, False, False, False, False)
 
@@ -63,6 +64,9 @@ class FakeLearner(MORLDLearner):
     return {"steps": self.steps}
 
   def set_params(self, params: dict):
+    self.calls.append(
+      ("set_params", self.id, params["steps"], len(self.weight_updates))
+    )
     self.steps = params["steps"]
 
   def snapshot(self) -> "FakeLearner":
@@ -538,6 +542,182 @@ def test_tch_ref_points(logger: Logger) -> bool:
   return passed
 
 
+def transfers(calls: list) -> list:
+  return [c[1:3] for c in calls if c[0] == "set_params"]
+
+
+def transfer_exchanges(
+    algo: RL4CCMORLD, calls: list, num: int
+  ) -> Tuple[bool, bool]:
+  """
+  Trains `algo` one exchange at a time; returns whether, after every
+  exchange of the first round, exactly the neighbors of the trained member
+  that come after it received its parameters (with the neighborhoods at
+  the end of the exchange, after their weight updates of that exchange)
+  and no parameters are copied afterwards, and whether the recipients
+  differ from those of the neighborhoods at the start of some exchange
+  """
+  passed = True
+  changed = False
+  for _ in range(num):
+    del calls[:]
+    i = algo.current_member
+    first_round = algo.num_exchanges < algo.pop_size
+    before = [n for n in algo.neighborhoods[i] if n > i]
+    algo.train(total_timesteps = algo.exchange_every)
+    recipients = [n for n in algo.neighborhoods[i] if n > i]
+    expected = [
+      ("set_params", n, algo.population[i].steps,
+       len(algo.population[n].weight_updates))
+      for n in recipients
+    ] if first_round else []
+    passed = passed and (
+      [c for c in calls if c[0] == "set_params"] == expected and
+      all(
+        algo.population[c[1]].steps == algo.population[i].steps
+        for c in expected
+      )
+    )
+    changed = changed or (first_round and recipients != before)
+  return passed, changed
+
+
+def test_transfer(logger: Logger) -> bool:
+  """
+  During the first round, the neighbors of the trained member that have
+  not been trained yet receive its parameters after the evaluation, and
+  continue training from them; without `transfer` nothing is copied
+  """
+  calls = []
+  algo = make_algo(
+    calls, pop_size = 4, neighborhood_size = 2, transfer = True
+  )
+  passed = (
+    transfer_exchanges(algo, calls, 1)[0] and
+    [c[0] for c in calls[-6:]] == ["evaluate"] * 4 + ["set_params"] * 2 and
+    transfer_exchanges(algo, calls, 7)[0]
+  )
+  calls = []
+  algo = make_algo(calls, pop_size = 4, neighborhood_size = 2)
+  algo.train(total_timesteps = 40)
+  passed = passed and not any(c[0] == "set_params" for c in calls)
+  if not passed:
+    logger.err("failed test_transfer()")
+  return passed
+
+
+def test_transfer_first_round(logger: Logger) -> bool:
+  """
+  The transfer happens only during the first round, also across calls to
+  `train` and after `save`/`load`
+  """
+  calls = []
+  algo = make_algo(calls, transfer = True)
+  algo.train(total_timesteps = 20)
+  algo.train(total_timesteps = 70)
+  passed = transfers(calls) == [(1, 10), (2, 20)]
+  # resume after the first round: the transfer is not activated again
+  calls = []
+  other = make_algo(calls, transfer = True)
+  with tempfile.TemporaryDirectory() as save_dir:
+    algo.save(save_dir = save_dir, filename = "morld")
+    other.load(f"{save_dir}/morld.tar")
+  other.train(total_timesteps = 60)
+  passed = passed and transfers(calls) == []
+  # resume during the first round: it goes on until the round ends
+  calls = []
+  algo = make_algo(calls, transfer = True)
+  algo.train(total_timesteps = 10)
+  other = make_algo(calls, transfer = True)
+  with tempfile.TemporaryDirectory() as save_dir:
+    algo.save(save_dir = save_dir, filename = "morld")
+    other.load(f"{save_dir}/morld.tar")
+  other.train(total_timesteps = 60)
+  passed = passed and transfers(calls) == [(1, 10), (2, 20)]
+  if not passed:
+    logger.err("failed test_transfer_first_round()")
+  return passed
+
+
+def test_transfer_after_adaptation(logger: Logger) -> bool:
+  """
+  The order is Adapt -> UpdateNeighborhood -> Cooperate: with PSA, the
+  neighbors receive the parameters after their new weights, and they are
+  chosen with the neighborhoods computed on the adapted weights (which
+  differ from the initial ones)
+  """
+  calls = []
+  algo = make_algo(
+    calls,
+    pop_size = 6,
+    neighborhood_size = 1,
+    weight_init_method = "random",
+    weight_adaptation_method = "PSA",
+    delta_adapt = 0.5,
+    transfer = True
+  )
+  passed, changed = transfer_exchanges(algo, calls, 6)
+  passed = passed and changed
+  if not passed:
+    logger.err("failed test_transfer_after_adaptation()")
+  return passed
+
+
+def test_mosac_discrete_transfer(logger: Logger) -> bool:
+  """
+  With MOSACDiscrete, the transfer copies all the networks (actor, critics
+  and target networks) of the trained member, while the other member keeps
+  its weights and its own optimizers on its own parameters
+  """
+  env = mo_gym.make("deep-sea-treasure-v0")
+  algo = RL4CCMORLD(
+    env,
+    eval_env = env,
+    policy_name = "MOSACDiscrete",
+    policy_args = {
+      "buffer_size": 1000,
+      "batch_size": 16,
+      "learning_starts": 5,
+      "net_arch": [16, 16]
+    },
+    pop_size = 2,
+    exchange_every = 20,
+    transfer = True,
+    log = False
+  )
+  weights = algo.population[1].weights.copy()
+  algo.train(
+    total_timesteps = 20,
+    evaluation = {
+      "num_eval_episodes_for_front": 1,
+      "num_episodes_per_policy_eval": 1
+    }
+  )
+  source = algo.population[0].get_params()
+  target = algo.population[1].get_params()
+  policy = algo.population[1].policy
+  optimized = {
+    id(p) for group in policy.q_optimizer.param_groups for p in group["params"]
+  }
+  passed = (
+    set(source) == {"actor", "qf1", "qf2", "qf1_target", "qf2_target"} and
+    all(
+      torch.equal(source[name][k], target[name][k])
+      for name in source for k in source[name]
+    ) and
+    np.allclose(algo.population[1].weights, weights) and
+    optimized == {
+      id(p) for p in list(policy.qf1.parameters()) +
+      list(policy.qf2.parameters())
+    } and
+    policy.q_optimizer is not algo.population[0].policy.q_optimizer
+  )
+  algo.close_wandb()
+  if not passed:
+    logger.err("failed test_mosac_discrete_transfer()")
+  return passed
+
+
 def main() -> Tuple[int, int]:
   logger = Logger(name="RL4CC-RegressionTests-MORLDLoop")
   tests = [
@@ -553,7 +733,11 @@ def main() -> Tuple[int, int]:
     test_mosac_discrete_shared_buffer,
     test_psa_step,
     test_psa_loop,
-    test_tch_ref_points
+    test_tch_ref_points,
+    test_transfer,
+    test_transfer_first_round,
+    test_transfer_after_adaptation,
+    test_mosac_discrete_transfer
   ]
   num_passed_tests = 0
   for test in tests:
