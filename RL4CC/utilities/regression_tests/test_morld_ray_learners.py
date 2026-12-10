@@ -43,8 +43,6 @@ LEARNER_CONFIGS = {
 }
 
 
-
-
 class VectorRewardEnvironment(BaseMultiObjectiveEnvironment):
   """
   Environment whose reward components differ and change at every step
@@ -52,6 +50,7 @@ class VectorRewardEnvironment(BaseMultiObjectiveEnvironment):
   def compute_reward(self):
     x = self.current_time / self.max_time
     return np.array([x, 1.0 - x ** 2])
+
 
 gym.register(
   id = "MORLDVectorRewardEnvironment", entry_point = VectorRewardEnvironment
@@ -143,6 +142,27 @@ def test_stop(logger: Logger, algorithm: str) -> bool:
   passed = not learner._stop.alive
   if not passed:
     logger.err(f"failed test_stop({algorithm})")
+  return passed
+
+
+def test_host_seed(logger: Logger) -> bool:
+  """
+  Test that the host used by the snapshots has the seed of the learner,
+  also when the seed is drawn from the MORL/D generator
+  """
+  env_config = {k: v for k, v in ENV_CONFIG.items() if k != "env_name"}
+  learner = RayLearner(
+    "DQN",
+    mo_gym.make(ENV_CONFIG["env_name"], env_config = env_config),
+    np.array([0.5, 0.5]),
+    parent_rng = np.random.default_rng(0),
+    learner_config = LEARNER_CONFIGS["DQN"],
+    env_config = ENV_CONFIG
+  )
+  passed = learner._host.learner_args["seed"] == learner.seed
+  learner.stop()
+  if not passed:
+    logger.err("failed test_host_seed()")
   return passed
 
 
@@ -429,7 +449,7 @@ def main() -> Tuple[int, int]:
       logger.log(f"{test.__name__}({algorithm})")
       num_passed_tests += int(test(logger, algorithm))
       total_num_tests += 1
-  for test in [test_no_vector_buffer, test_morld_run]:
+  for test in [test_no_vector_buffer, test_host_seed, test_morld_run]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
     total_num_tests += 1

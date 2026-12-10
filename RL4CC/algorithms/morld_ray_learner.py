@@ -229,6 +229,7 @@ class RayLearner(MORLDLearner):
     self.algo = self._build_algorithm()
     # network parameters of the snapshots, which do not store an algorithm
     self.policy_state = None
+    # the host is a copy of the member, with the same seed
     self._host = _RayHost({
       "algorithm": algorithm,
       "env": env,
@@ -236,7 +237,7 @@ class RayLearner(MORLDLearner):
       "scalarization_method": scalarization_method,
       "ref_point": deepcopy(self.ref_point),
       "gamma": gamma,
-      "seed": seed,
+      "seed": self.seed,
       "learner_config": learner_config,
       "env_config": env_config,
       "utility_increment": utility_increment
