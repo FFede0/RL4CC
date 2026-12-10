@@ -1,6 +1,7 @@
 from RL4CC.algorithms.generators.morld_generator import (
   MORLDGenerator, learner_capabilities, validate_capabilities
 )
+from RL4CC.algorithms.morld_learners import LearnerCapabilities
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from typing import Tuple
@@ -18,8 +19,8 @@ RULES = {
       "MOSACDiscrete": None,
       "MOSAC": None,
       "EUPG": "on_policy",
-      "DQN": "vector_buffer",
-      "SAC": "vector_buffer",
+      "DQN": None,
+      "SAC": None,
       "PPO": "on_policy"
     }
   ),
@@ -40,8 +41,8 @@ RULES = {
       "MOSACDiscrete": None,
       "MOSAC": None,
       "EUPG": None,
-      "DQN": "vector_buffer",
-      "SAC": "vector_buffer",
+      "DQN": None,
+      "SAC": None,
       "PPO": None
     }
   ),
@@ -113,6 +114,26 @@ def test_allowed(logger: Logger, policy_name: str) -> bool:
   )
 
 
+def test_scalar_buffer(logger: Logger) -> bool:
+  """
+  Test that PSA and shared buffers are still rejected for off-policy
+  learners storing scalar rewards
+  """
+  capabilities = LearnerCapabilities(False, False, False, False, False)
+  configs = [{"weight_adaptation_method": "PSA"}, {"shared_buffer": True}]
+  passed = True
+  for config in configs:
+    try:
+      validate_capabilities("OffPolicy", capabilities, config)
+      logger.err(f"accepted {config} without `vector_buffer`")
+      passed = False
+    except ValueError as e:
+      if "vector_buffer" not in str(e):
+        logger.err(f"unexpected error for {config}: {e}")
+        passed = False
+  return passed
+
+
 def test_unknown_learner(logger: Logger) -> bool:
   try:
     learner_capabilities("MOPPO")
@@ -175,7 +196,7 @@ def main() -> Tuple[int, int]:
     logger.log(f"test_allowed({policy_name})")
     num_passed_tests += int(test_allowed(logger, policy_name))
     total_num_tests += 1
-  for test in [test_unknown_learner, test_generator]:
+  for test in [test_scalar_buffer, test_unknown_learner, test_generator]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
     total_num_tests += 1

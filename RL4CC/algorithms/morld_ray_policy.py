@@ -145,8 +145,8 @@ class RayLearner(MORLDLearner):
   # (on_policy, vector_buffer, vector_critic, extra_updates,
   #  episodic_scalarization)
   capabilities_table = {
-    "DQN": LearnerCapabilities(False, False, False, False, False),
-    "SAC": LearnerCapabilities(False, False, False, False, False),
+    "DQN": LearnerCapabilities(False, True, False, False, False),
+    "SAC": LearnerCapabilities(False, True, False, False, False),
     "PPO": LearnerCapabilities(True, False, False, False, False)
   }
   # vector reward buffers replacing the Ray replay buffers
@@ -286,6 +286,10 @@ class RayLearner(MORLDLearner):
     """
     Trains the Ray algorithm until `steps` additional timesteps are sampled
     """
+    # a shared vector buffer is sampled with the weights of the learner
+    # being trained
+    if self.vector_buffer:
+      self.algo.local_replay_buffer.weights = self.weights.copy()
     target = self.algo._counters[NUM_ENV_STEPS_SAMPLED] + steps
     while self.algo._counters[NUM_ENV_STEPS_SAMPLED] < target:
       self.algo.train()
@@ -342,7 +346,16 @@ class RayLearner(MORLDLearner):
     return self.algo.local_replay_buffer
 
   def set_buffer(self, buffer):
-    raise NotImplementedError("Ray learners do not share their buffers")
+    """
+    Replaces the Ray replay buffer, where the algorithm stores and samples
+    its experience (only vector buffers can be shared, since the stored
+    rewards are scalarized with the weights of the sampling learner)
+    """
+    if not self.vector_buffer:
+      raise ValueError(
+        f"{self.algorithm} can share its buffer only with `vector_buffer`"
+      )
+    self.algo.local_replay_buffer = buffer
 
   def extra_update(self, global_step: int = None):
     raise NotImplementedError("Ray learners do not support extra updates")

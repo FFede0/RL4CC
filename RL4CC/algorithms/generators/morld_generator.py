@@ -352,6 +352,13 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     # Ray learners build their own (scalarized) copy of the environment
     if morl_config.get("policy_name") in self._ray_learners:
       morl_config["policy_args"]["env_config"] = deepcopy(env_config)
+      # with PSA or a shared buffer, the off-policy learners store the
+      # vector rewards and scalarize them with the current weights
+      if not learner_capabilities(policy_name).on_policy and (
+          morl_config.get("shared_buffer", False) or
+          morl_config.get("weight_adaptation_method") == "PSA"
+        ):
+        morl_config["policy_args"]["vector_buffer"] = True
     # generate algorithm
     expname = self.algo if exp_logdir is None else os.path.basename(exp_logdir)
     algo = RL4CCMORLD(
