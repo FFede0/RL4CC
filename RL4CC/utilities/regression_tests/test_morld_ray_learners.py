@@ -14,6 +14,7 @@ import gymnasium as gym
 import mo_gymnasium as mo_gym
 import numpy as np
 import tempfile
+import torch
 
 
 ENV_CONFIG = {
@@ -169,7 +170,8 @@ def test_host_seed(logger: Logger) -> bool:
 def test_save_buffer(logger: Logger) -> bool:
   """
   Test that the replay buffer is saved only with `save_buffer` and is
-  restored by `load` with `load_buffer`
+  restored by `load` with `load_buffer`, and that the target networks
+  follow the loaded networks
   """
   learner = make_learner("DQN")
   learner.train(30)
@@ -177,8 +179,12 @@ def test_save_buffer(logger: Logger) -> bool:
   passed = "buffer" not in learner.save()["policy"]
   other = make_learner("DQN")
   other.load(state, load_buffer = True)
+  policy = other.algo.get_policy()
+  target = policy.target_models[policy.model].state_dict()
   passed = passed and (
     len(other.get_buffer()) == len(learner.get_buffer()) > 0
+  ) and all(
+    torch.equal(v, target[k]) for k, v in policy.model.state_dict().items()
   )
   learner.stop()
   other.stop()

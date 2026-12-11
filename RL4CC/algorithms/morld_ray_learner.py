@@ -373,12 +373,8 @@ class RayLearner(MORLDLearner):
       self.policy_state = deepcopy(params["policy_state"])
       self._host.loaded = None
       return
-    ray_policy = self.algo.get_policy()
-    ray_policy.set_weights(params["policy_state"])
-    # target networks are not part of the weights: they are synchronized
-    # with the transferred networks
-    if hasattr(ray_policy, "update_target"):
-      ray_policy.update_target(tau = 1.0)
+    # Ray synchronizes the target networks with the transferred networks
+    self.algo.get_policy().set_weights(params["policy_state"])
 
   def set_weight(self, weights: np.ndarray, ref_point: np.ndarray = None):
     """
