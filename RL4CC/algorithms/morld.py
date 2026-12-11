@@ -94,6 +94,8 @@ class RL4CCMORLD:
       raise ValueError(
         f"Unsupported weight adaptation method: {weight_adaptation_method}"
       )
+    if exchange_every <= 0:
+      raise ValueError("`exchange_every` must be positive")
     if delta_adapt <= 0:
       raise ValueError("`delta_adapt` must be positive")
     if evaluation_mode not in ("ser", "esr"):

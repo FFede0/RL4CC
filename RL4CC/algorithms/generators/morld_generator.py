@@ -303,7 +303,9 @@ class MORLDGenerator(MORLAlgorithmGenerator):
         elif k == "ref_point":
           all_params["ref_point"] = np.array(v)
         else:
-          all_params[k] = v
+          self.logger.warn(
+            f"`{k}` is not a MORL/D parameter and will be ignored"
+          )
 
   def _convert_ray_training_parameters(self, all_params: dict):
     """
