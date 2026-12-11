@@ -14,7 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 from RL4CC.algorithms.morld_learners import BaselinesLearner, MORLDLearner
-from RL4CC.algorithms.morld_ray_learner import RayLearner
 from RL4CC.algorithms.morld_scalarization import scalarize
 
 from morl_baselines.common.evaluation import (
@@ -227,6 +226,8 @@ class RL4CCMORLD:
           BaselinesLearner(self.policy_name, **args, **self.policy_args)
         )
       else:
+        # Ray learners are imported only when used (`ray220` dependencies)
+        from RL4CC.algorithms.morld_ray_learner import RayLearner
         population.append(
           RayLearner(self.policy_name, **args, **self.policy_args)
         )

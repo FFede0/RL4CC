@@ -19,12 +19,18 @@ from RL4CC.algorithms.morld import RL4CCMORLD, default_policy_name
 from RL4CC.algorithms.morld_learners import (
   BaselinesLearner, LearnerCapabilities
 )
-from RL4CC.algorithms.morld_ray_learner import RayLearner
 from RL4CC.log_and_report.rl4cc_logger import Logger
 
 from copy import deepcopy
 import numpy as np
 import os
+
+# Ray learners are available only with the `ray220` dependencies
+try:
+  from RL4CC.algorithms.morld_ray_learner import RayLearner
+  ray_capabilities_table = RayLearner.capabilities_table
+except ImportError:
+  ray_capabilities_table = {}
 
 
 def learner_capabilities(policy_name: str) -> LearnerCapabilities:
@@ -33,7 +39,7 @@ def learner_capabilities(policy_name: str) -> LearnerCapabilities:
   """
   capabilities_table = {
     **BaselinesLearner.capabilities_table,
-    **RayLearner.capabilities_table
+    **ray_capabilities_table
   }
   if policy_name not in capabilities_table:
     raise ValueError(f"Unsupported `policy_name`: {policy_name}")
@@ -166,7 +172,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     }
     # single-objective Ray RLlib learners, configured by the corresponding
     # RL4CC generators on the scalarized rewards
-    self._ray_learners = list(RayLearner.capabilities_table)
+    self._ray_learners = list(ray_capabilities_table)
     # generate default algorithm configuration
     self.generate_default_config()
 
