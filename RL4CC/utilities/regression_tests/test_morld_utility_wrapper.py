@@ -113,6 +113,26 @@ def test_episode_sum(logger: Logger, method: str, gamma: float) -> bool:
   return passed
 
 
+def test_vanishing_discount(logger: Logger) -> bool:
+  """
+  Test that, with `tch`, the rewards stay finite when the discount
+  underflows (the following rewards do not change the return)
+  """
+  env = UtilityIncrementReward(
+    mo_gym.make("deep-sea-treasure-v0"), WEIGHTS, "tch", REF_POINT, 1e-200
+  )
+  rewards, _, observations = run_episode(env, 1e-200, 0)
+  passed = (
+    len(rewards) > 2 and
+    observations[-1][4] == 0 and
+    np.all(np.isfinite(rewards)) and
+    np.all(rewards[2:] == 0)
+  )
+  if not passed:
+    logger.err("failed test_vanishing_discount")
+  return passed
+
+
 def test_set_weight(logger: Logger) -> bool:
   """
   Test that the reward follows the weights and the reference point given
@@ -190,7 +210,7 @@ def main() -> Tuple[int, int]:
   logger = Logger(name="RL4CC-RegressionTests-MORLDUtilityWrapper")
   num_passed_tests = 0
   total_num_tests = 0
-  for test in [test_ws_reward, test_set_weight]:
+  for test in [test_ws_reward, test_set_weight, test_vanishing_discount]:
     logger.log(test.__name__)
     num_passed_tests += int(test(logger))
     total_num_tests += 1

@@ -117,8 +117,16 @@ class UtilityIncrementReward(AccruedReturnObservation):
     obs, reward, terminated, truncated, info = self.env.step(action)
     discount = self.discount
     previous = self._accrue(reward)
-    increment = (
-      self._utility(self.accrued_return) - self._utility(previous)
-    ) / discount
+    if self.scalarization_method == "ws":
+      # the increment is linear: it is computed without the difference
+      # (and the division by a vanishing discount)
+      increment = float(np.asarray(reward, dtype = np.float64) @ self.weight)
+    elif discount > 0:
+      increment = (
+        self._utility(self.accrued_return) - self._utility(previous)
+      ) / discount
+    else:
+      # the discount underflowed: the reward does not change the return
+      increment = 0.0
     info["vector_reward"] = np.asarray(reward)
     return self._augment(obs), increment, terminated, truncated, info
