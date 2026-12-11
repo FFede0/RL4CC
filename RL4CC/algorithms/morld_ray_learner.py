@@ -279,7 +279,7 @@ class RayLearner(MORLDLearner):
         "gamma": self.gamma
       })
     algo_config = self.generators[self.algorithm]().generate(
-      env_config, learner_config
+      env_config, learner_config, self.env_config.get("exp_logdir")
     )
     # the replay buffer stores the vector rewards, scalarized when sampling
     if self.vector_buffer:
