@@ -230,8 +230,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     Defines the appropriate parameters related to exploration behavior
     """
     # MORL/D relies on the exploration strategy of the underlying
-    # single-objective policies (e.g., entropy regularization in MOSAC,
-    # stochastic policy in EUPG); Ray learners receive the exploration
+    # single-objective policies; Ray learners receive the exploration
     # parameters unchanged
     exploration = all_params.pop("exploration", {})
     if self._policy_name(all_params) in self._ray_learners:
@@ -251,7 +250,7 @@ class MORLDGenerator(MORLAlgorithmGenerator):
     duration_unit = rollout_params.get("duration_unit", "timesteps")
     if duration_unit == "timesteps":
       all_params["total_timesteps"] = rollout_params["duration_per_worker"]
-    # -- couting whole episodes
+    # -- counting whole episodes
     elif duration_unit == "episodes":
       all_params["total_episodes"] = rollout_params["duration_per_worker"]
       nspe = _compute_num_steps_per_episode(env_config)

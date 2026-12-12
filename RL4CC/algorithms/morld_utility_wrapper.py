@@ -77,12 +77,14 @@ class AccruedReturnObservation(gym.Wrapper):
 
 class UtilityIncrementReward(AccruedReturnObservation):
   """
-  Returns the scalar reward `(u(R_t + gamma^t r_t) - u(R_t)) / gamma^t`,
-  where `u` is the scalarization (`ws` or `tch`) of the accrued discounted
-  return: its discounted sum over an episode is `u(G) - u(0)`, so that a
-  scalar learner with the same `gamma` maximizes the expected utility of
-  the return (ESR). With `ws` the reward is `weights^T r_t`; the reward
-  vector is stored in `info["vector_reward"]`
+  Replaces the reward with the increment of the utility `u` (`ws` or `tch`)
+  of the accrued discounted return,
+  `(u(R_t + gamma^t r_t) - u(R_t)) / gamma^t`, whose discounted sum over an
+  episode is `u(G) - u(0)` (the reward vector is stored in
+  `info["vector_reward"]`)
+  ---
+  Note: a scalar learner with the same `gamma` maximizes the expected
+  utility of the return (ESR)
   """
   def __init__(
       self,

@@ -31,9 +31,9 @@ def ws(reward, weights: np.ndarray, ref_point: np.ndarray = None):
   """
   Weighted sum of a reward vector, or of a batch of reward vectors (the
   objectives lie along the last axis): `weights^T reward`
-
-  The reference point is not used (it is accepted for uniformity with
-  `tch`); numpy arrays and torch tensors are supported
+  ---
+  Note: the reference point is not used (it is accepted for uniformity
+  with `tch`); numpy arrays and torch tensors are supported
   """
   if not isinstance(reward, torch.Tensor):
     reward = np.asarray(reward, dtype = np.float64)
@@ -45,8 +45,8 @@ def tch(reward, weights: np.ndarray, ref_point: np.ndarray):
   Tchebycheff scalarization of a reward vector, or of a batch of reward
   vectors (the objectives lie along the last axis):
   `-max_i weights_i * |reward_i - ref_point_i|`
-
-  `ref_point` is an ideal point, better than all the observed ones; numpy
+  ---
+  Note: `ref_point` is an ideal point, better than all the observed ones; numpy
   arrays and torch tensors are supported
   """
   if isinstance(reward, torch.Tensor):

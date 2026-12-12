@@ -90,9 +90,8 @@ class VectorRewardCallbacks(DefaultCallbacks):
       self, *, episode, agent_id, policy_id, policies, postprocessed_batch,
       **kwargs
     ):
-    # Ray stores in each row the info returned with its observation, i.e.,
-    # by the previous step: the vector reward of a row is in the info of the
-    # next row and, for the last row, in the last info of the episode
+    # each row stores the info returned by the previous step, so the vector
+    # reward of a row is in the next row (or in the last info of the episode)
     infos = list(postprocessed_batch[SampleBatch.INFOS][1:])
     infos.append(episode.last_info_for(agent_id))
     rewards = np.array(

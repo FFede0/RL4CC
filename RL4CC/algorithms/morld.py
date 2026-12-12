@@ -57,8 +57,8 @@ class RL4CCMORLD:
   single-objective learners, each one optimizing the scalarization of the
   rewards with its own weights, whose non-dominated policies are collected
   in a Pareto archive
-
-  Rewards are not normalized
+  ---
+  Note: rewards are not normalized
   """
   def __init__(
       self,
@@ -249,10 +249,9 @@ class RL4CCMORLD:
   # Algorithm 3, lines 2-3 and 11-12
   def _eval_episodes(self, learner: MORLDLearner) -> int:
     """
-    Returns the number of episodes of each evaluation of `learner`: the
-    archive point averages `num_eval_episodes_for_front` evaluations of
-    `num_episodes_per_policy_eval` episodes (one with `esr`; the learner
-    default if not given)
+    Returns the number of episodes of each evaluation of `learner`, that is,
+    `num_eval_episodes_for_front` times `num_episodes_per_policy_eval` (1
+    with `esr`, the learner default if not given)
     """
     per_policy = self.eval_params.get("num_episodes_per_policy_eval")
     if self.evaluation_mode == "esr":
@@ -383,7 +382,7 @@ class RL4CCMORLD:
 
   def _adapt_weights_psa(self, evals: List[np.ndarray]):
     """
-    Pareto simulated annealing (Czyzzak and Jaszkiewicz, 1998): the
+    Pareto simulated annealing (Czyzak and Jaszkiewicz, 1998): the
     weights of each member are multiplied by `1 + delta_adapt` on the
     objectives where its evaluation is not worse than the closest
     non-dominated one, divided by `1 + delta_adapt` on the others, and
