@@ -117,7 +117,7 @@ The `learner_config` file contains the parameters used to initialize the
 learning algorithm. RL4CC supports two algorithm backends:
 
 - **Ray RLlib**, used by algorithms such as `PPO`, `DQN`, `SAC`, and `MAPPO`;
-- **MORL-Baselines**, currently used by `EnvelopeQLearning`.
+- **MORL-Baselines**, currently used by `EnvelopeQLearning` and `MORLD`.
 
 The backend is selected automatically from the algorithm registered in
 [`AGfactory`](../algorithms/generators_factory.py). Therefore, the
@@ -314,7 +314,9 @@ MAPPO. It is registered in RL4CC as `centralizedcritic`; see the
 
 For a MORL-Baselines algorithm, RL4CC instantiates the algorithm directly
 through its MORL-specific generator. The current integration registers
-`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm.
+`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm,
+and `MORLD`, whose loop is implemented by RL4CC on top of MORL-Baselines and
+Ray RLlib learners (see [below](#morld)).
 
 MORL-Baselines follows the
 [MO-Gymnasium API](https://github.com/Farama-Foundation/MO-Gymnasium) and
@@ -387,6 +389,250 @@ to the `Envelope` implementation using the parameter names expected by
 MORL-Baselines. Consult the
 [Envelope Q-Learning documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/envelope/)
 when adding or changing such parameters.
+
+##### MORL/D
+
+`MORLD` trains a population of single-objective learners, one per weight
+vector, and collects their non-dominated policies in a Pareto archive. The
+loop is implemented by RL4CC
+([`RL4CCMORLD`](../algorithms/morld.py), following Algorithm 3 of
+Felten, Talbi and Danoy, 2024); the population members are MORL-Baselines
+learners (`MOSAC`, `MOSACDiscrete`, `EUPG`) or single-objective Ray RLlib
+learners (`DQN`, `PPO`, `SAC`), selected with `training.policy_name`. If
+`policy_name` is not specified, `MOSACDiscrete` is used when the action space
+is discrete and `MOSAC` otherwise.
+
+> [!NOTE]
+> Rewards are not normalized: the weights are applied to the raw reward
+> vector returned by the environment, so objectives with different scales
+> should be rescaled by the environment itself.
+
+The parameters are organized as follows (`exp_config` keys are marked as
+such; all the others belong to the `learner_config`):
+
+```
+exp_config.stopping_criteria.max_iterations      outer loop (training iterations)
+└── each iteration: rollouts.duration_per_worker timesteps (or episodes)
+    ├── evaluate the population and update the Pareto archive
+    │   (only at global_step 0)
+    └── repeat until the iteration budget is spent:
+        ├── select the next member (turn by turn)
+        ├── train it for training.exchange_every timesteps
+        │   (the last turn of the iteration is shortened;
+        │   training.num_train_batches: Ray RLlib learners only)
+        ├── training.update_passes passes: every other member with a
+        │   non-empty buffer performs one extra update
+        │   (training.shared_buffer: one buffer for the whole population)
+        ├── evaluate the population and update the Pareto archive
+        ├── training.weight_adaptation_method = PSA: adapt the weights and
+        │   recompute the training.neighborhood_size closest members
+        └── training.transfer: copy the networks to the neighbors
+            (first round only)
+exp_config.evaluation_interval                   every N iterations, evaluate
+                                                 the policies in the archive
+exp_config.checkpoint_interval                   every N iterations, save a
+                                                 checkpoint
+```
+
+The methods of `RL4CCMORLD` correspond to the lines of Algorithm 3 as
+follows:
+
+| Algorithm 3 | `RL4CCMORLD` |
+| --- | --- |
+| line 1 (initialize weights, reference points and population) | `_init_weights`, `_init_ref_points`, `_init_population` |
+| line 4 (neighborhoods), lines 7 and 14 (selection) | `_update_neighborhoods`, `_select` |
+| line 5 (shared buffer) | `_init_buffers` |
+| lines 2-3 and 11-12 (evaluation and Pareto archive) | `_evaluate_all`, `_update_archive`, `_evaluate_and_archive` |
+| line 10 (improve the other members) | `_extra_updates` |
+| lines 13-14 (adapt weights and reference points) | `_adapt_weights_psa`, `_adapt_ref_points`, `_adapt` |
+| line 15 (cooperation) | `_cooperate`, `_transfer` |
+| lines 2-16 (main loop) | `train` |
+| line 17 (return the archive) | `_archive_policy`, `policy_eval`, `act` |
+
+###### MORL/D parameters
+
+The following keys can be set in the `training` section:
+
+| Key | Default | Allowed values | Meaning |
+| --- | --- | --- | --- |
+| `policy_name` | `MOSAC` / `MOSACDiscrete` | `MOSAC`, `MOSACDiscrete`, `EUPG`, `DQN`, `PPO`, `SAC` | learner of each member |
+| `policy_args` | `{}` | dictionary | additional learner arguments, merged with the translated ones (see below) |
+| `pop_size` | `6` | integer > `neighborhood_size` | number of members (and of weight vectors) |
+| `exchange_every` | `500` | positive integer | timesteps of each training turn of a member |
+| `neighborhood_size` | `1` | `0` ... `pop_size - 1` | number of closest members (squared distance of the weights) receiving the transferred networks |
+| `weight_init_method` | `uniform` | `uniform`, `random` | equally spaced weights, or weights sampled from a uniform Dirichlet distribution |
+| `weight_adaptation_method` | `null` | `null`, `PSA` | Pareto simulated annealing: after each evaluation, each weight is multiplied by `1 + delta_adapt` on the objectives where the evaluation of the member is not worse than the closest archived one (squared distance > 0.01), divided by `1 + delta_adapt` on the others, and normalized to sum to 1 |
+| `delta_adapt` | `0.1` | positive number | PSA step |
+| `scalarization_method` | `ws` | `ws`, `tch` | weighted sum, or weighted Tchebycheff distance from a reference point |
+| `ideal_point` | origin | reward vector | initial reference point of `tch`; after each evaluation it is moved to the componentwise maximum of its value and of the archived evaluations (it stays fixed with `utility_increment`) |
+| `evaluation_mode` | `ser` | `ser`, `esr` | scalarized expected return, or expected scalarized return (policies conditioned on the reward accrued during the episode) |
+| `shared_buffer` | `false` | boolean | all the members use the buffer of the first one |
+| `update_passes` | `10` if the learner has `extra_updates`, `0` otherwise | non-negative integer | passes of extra updates of the other members after each training turn |
+| `transfer` | `false` | boolean | during the first round, the networks of the trained member (actor, critics and target networks, not the optimizer nor the weights) are copied to its neighbors that have not been trained yet |
+| `gamma` | `0.995` | number in [0, 1] | discount factor |
+| `seed` | `42` | integer | random seed |
+| `greedy_eval` | `true` | boolean | evaluation uses the most likely action of each learner instead of a sampled one |
+| `device` | `auto` | `auto`, `cpu`, `cuda` | device of the networks |
+| `ref_point` | none | reward vector | reference point of the multi-objective metrics (e.g., hypervolume) |
+
+The other keys are organized as for Envelope Q-Learning, with the following
+differences:
+
+- `rollouts.duration_unit` + `rollouts.duration_per_worker` set the
+  timesteps of each training iteration; `num_rollout_workers` must be `1`.
+- for the MORL-Baselines learners, the RL4CC training keys are translated
+  into the learner arguments (`policy_args`):
+
+  | RL4CC key | `MOSAC` / `MOSACDiscrete` | `EUPG` |
+  | --- | --- | --- |
+  | `training.lr` | `policy_lr`, `q_lr` | `learning_rate` |
+  | `training.hiddens` | `net_arch` | `net_arch` |
+  | `training.batch_size` | `batch_size` | ignored |
+  | `training.tau` | `tau` | ignored |
+  | `training.target_network_update_freq` (or `target_net_update_freq`) | `target_net_freq` | ignored |
+  | `training.num_steps_sampled_before_learning_starts` | `learning_starts` | ignored |
+  | `training.replay_buffer_config.capacity` | `buffer_size` | `buffer_size` |
+
+  A key supported only by another learner is ignored with a warning;
+  `training.grad_clip` and `training.num_train_batches` are ignored, as is
+  the `exploration` section (the learners use their own exploration
+  strategy).
+- `training.sharing_mechanism` is rejected: use `transfer` instead.
+- the population is evaluated (and the Pareto archive updated) at the
+  beginning of training and after each training turn; when a training
+  iteration starts where the previous one ended, the initial evaluation is
+  skipped. Each member is evaluated with `evaluation_duration_per_worker`
+  calls (default `5`, stored as `num_eval_episodes_for_front`) to the
+  evaluation method of its learner, each running
+  `evaluation.num_episodes_per_policy_eval` episodes; if this key is not
+  set, the learner default is used (`5` episodes for `MOSAC` and
+  `MOSACDiscrete`, `1` for the Ray RLlib learners), i.e., 25 episodes per
+  member with `MOSAC`. The key is ignored with `evaluation_mode: "esr"`.
+  `evaluation.num_eval_weights_for_eval` (default `50`) sets the number of
+  weights used to compute the expected utility of the Pareto archive, and
+  `evaluation.known_pareto_front`, if given, is used for the metrics that
+  require it.
+- the experiment evaluation (every `evaluation_interval` iterations, and at
+  the end of training) evaluates the policies of the Pareto archive on
+  `evaluation.num_eval_weights_for_front` (default `100`) equally spaced
+  weights.
+- checkpoints store the population, the Pareto archive, the weights, the
+  reference points, the neighborhoods and the counters, so that a restored
+  experiment continues from the same `global_step` (a shared buffer is
+  stored once). Checkpoints of the MORL-Baselines `MORLD` implementation
+  cannot be loaded.
+- with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
+  are conditioned on the reward accrued during the episode; in this mode the
+  Pareto front is evaluated, but `act` and `max_action` are not supported.
+
+When a Ray RLlib learner (`DQN`, `PPO`, `SAC`) is used, each member is an
+RLlib algorithm, configured by the corresponding RL4CC generator, that is
+trained on the rewards of the environment scalarized with its weights by a
+weighted sum. In this case:
+
+- the RL4CC training keys (e.g., `lr`, `batch_size`, `num_train_batches`,
+  `hiddens`) are passed to the RL4CC generator of the learner and translated
+  as for the corresponding RLlib algorithm; a learner configuration with `rollouts`,
+  `training` and `exploration` sections can also be given in
+  `training.policy_args.learner_config`, whose values take priority.
+- the `exploration` section is passed to the learner.
+- an extra update of `DQN` and `SAC` repeats their training step on the
+  replay buffer, without collecting new experience.
+- with `weight_adaptation_method: "PSA"` or `shared_buffer`, `DQN` and `SAC`
+  store the reward vectors in their replay buffer and scalarize the sampled
+  transitions with the current weights of the learner being trained.
+- with `transfer`, the policy weights are copied and the target networks are
+  synchronized with them.
+- with `training.policy_args.utility_increment: true`, the observation is
+  extended with the discounted reward vector accrued so far, `R_t`, and with
+  the current discount `gamma^t`, and the learner is trained on the
+  increments of the utility `u` (`ws` or `tch`) of the accrued return,
+  `(u(R_t + gamma^t r_t) - u(R_t)) / gamma^t`, whose discounted sum over
+  an episode is `u(G) - u(0)`. The learners thus maximize the expected
+  utility of the return (ESR, equal to SER with deterministic environments
+  and policies), and `scalarization_method: "tch"` can be used. With `ws`,
+  the increment is the weighted sum of the rewards. The reference point
+  stays equal to `ideal_point`, and `act` and `max_action` are not
+  supported, since the policies are conditioned on the accrued return.
+- the RLlib algorithms sample whole batches of experience (`PPO` samples
+  `train_batch_size` timesteps at each training step), so that each turn
+  exceeds `exchange_every` if it is not a multiple of the batch size; a
+  warning is issued in this case.
+- the RLlib algorithms are stopped when the experiment ends if `wandb`
+  logging is enabled (`debugging.logger_config.wandb_log`); otherwise, they
+  are stopped when the MORL/D algorithm is garbage collected or the process
+  exits.
+
+Working examples are available in
+[`regression_tests/MORLDtraining`](regression_tests/MORLDtraining/learner_config.json)
+and
+[`regression_tests/MORLDRaytraining`](regression_tests/MORLDRaytraining/learner_config.json)
+(generator test in [`regression_tests/MORLDgenerator`](regression_tests/MORLDgenerator/learner_config.json)).
+
+###### Learner capabilities
+
+Each learner declares a set of capabilities
+([`LearnerCapabilities`](../algorithms/morld_learners.py)), which determine
+the MORL/D components that can be applied to it:
+
+| Learner | `on_policy` | `vector_buffer` | `vector_critic` | `extra_updates` | `episodic_scalarization` |
+| --- | --- | --- | --- | --- | --- |
+| `MOSAC`, `MOSACDiscrete` | no | yes | yes | yes | no |
+| `EUPG` | yes | no | no | no | yes |
+| `DQN`, `SAC` | no | yes | no | yes | no |
+| `PPO` | yes | no | no | no | no |
+
+- `on_policy`: the experience is discarded after each update.
+- `vector_buffer`: the replay buffer stores the reward vectors, which are
+  scalarized with the current weights when sampled.
+- `vector_critic`: the critic estimates one value per objective.
+- `extra_updates`: the learner can be updated without collecting new
+  experience.
+- `episodic_scalarization`: the rewards are scalarized on the episodic
+  return rather than at each timestep.
+
+Before the algorithm is built, the configuration is checked against the
+capabilities of the selected learner; each of the following combinations
+raises a `ValueError` naming the missing capability:
+
+| Configuration | Requires |
+| --- | --- |
+| `shared_buffer: true` | not `on_policy` |
+| `scalarization_method: "tch"` | `episodic_scalarization`, or `utility_increment` |
+| `utility_increment: true` | neither `vector_critic` nor `episodic_scalarization` |
+| `utility_increment: true` with `weight_adaptation_method: "PSA"` or `shared_buffer: true` | `on_policy` |
+| `weight_adaptation_method: "PSA"` or `shared_buffer: true` with an off-policy learner | `vector_buffer` |
+| `evaluation_mode: "esr"` | `episodic_scalarization` |
+| `update_passes` > 0 | `extra_updates` |
+
+Since the Tchebycheff scalarization is not linear, it must be applied to the
+episodic return: `scalarization_method: "tch"` can be used with `EUPG`, or
+with `DQN`, `SAC` and `PPO` trained on the utility increments
+(`utility_increment`, a Ray learner argument given in
+`training.policy_args`). The stored increments depend on the weights and on
+the reference point, so they cannot be rescalarized: `utility_increment`
+rejects PSA and the shared buffer with off-policy learners. `vector_critic`
+is informative and is required only to be absent by `utility_increment`.
+
+###### How to add a learner
+
+1. Implement a subclass of [`MORLDLearner`](../algorithms/morld_learners.py)
+   with the methods used by the loop: `train(steps, global_step)`,
+   `act(obs, weights, greedy)`, `evaluate`, `get_params` / `set_params`
+   (networks copied by `transfer`), `set_weight(weights, ref_point)`,
+   `snapshot` (copy stored in the Pareto archive), `get_buffer` /
+   `set_buffer`, `extra_update(global_step)`, `save(save_buffer)` /
+   `load(state, load_buffer)` and `stop`; the methods that do not apply to
+   the learner can keep the default implementation.
+2. Declare its `LearnerCapabilities`, honestly: they are used to reject the
+   unsupported components.
+3. Register it: add it to the `policies` and `capabilities_table` of
+   `BaselinesLearner` (MORL-Baselines learners) or to the `generators` and
+   `capabilities_table` of [`RayLearner`](../algorithms/morld_ray_learner.py)
+   (Ray RLlib learners), so that `RL4CCMORLD` builds the population with it
+   and `learner_capabilities` finds its capabilities; then add the
+   translation of its RL4CC training keys to the
+   [`MORLDGenerator`](../algorithms/generators/morld_generator.py).
 
 > [!WARNING]
 > The current MORL-Baselines integration supports only one rollout worker and

@@ -14,3 +14,7 @@ try:
   from RL4CC.algorithms.generators.envelope_qlearning_generator import EnvelopeQLearningGenerator
 except ImportError:
   pass
+try:
+  from RL4CC.algorithms.generators.morld_generator import MORLDGenerator
+except ImportError:
+  pass

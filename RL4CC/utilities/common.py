@@ -68,8 +68,13 @@ def compare_dictionaries(d1: dict, d2: dict) -> Tuple[bool, list]:
         if not e:
           different_keys += d
           equal = False
-      elif isinstance(val, list) or isinstance(val, tuple):
-        if len(val) > 0 and (
+      elif isinstance(val, (list, tuple, np.ndarray)):
+        if isinstance(val, np.ndarray):
+          val = val.tolist()
+        if len(val) != len(d2[key]):
+          different_keys.append(key)
+          equal = False
+        elif len(val) > 0 and (
             isinstance(val[0], list) or isinstance(val[0], tuple)
           ):
           for l1,l2 in zip(val, d2[key]):
@@ -101,9 +106,10 @@ def compute_deviation(
   ) -> Tuple[pd.Series, float, float, float]:
   """
   Compute the deviation (and its minimum, maximum and average value) between
-  a baseline and a target (increases as target becomes lower than baseline)
+  a baseline and a target (increases as target becomes lower than baseline);
+  the absolute deviation is used where the baseline is zero
   """
-  deviation = (baseline - target) / baseline
+  deviation = (baseline - target) / baseline.where(baseline != 0, 1)
   m = float(deviation.min())
   M = float(deviation.max())
   avg = float(deviation.mean())

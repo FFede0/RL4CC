@@ -1,0 +1,10 @@
+{
+  "algorithm": "MORLD",
+  "env_config_file": "config_files/regression_tests/MORLDRaytraining/env_config.json",
+  "learner_config_file": "config_files/regression_tests/MORLDRaytraining/learner_config.json",
+  "logdir": "utilities/regression_tests/LOGDIR/MORLDRaytraining",
+  "evaluation_interval": 5,
+  "stopping_criteria": {
+    "max_iterations": 10
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "training": {
+    "lr": 3e-4,
+    "gamma": 0.98,
+    "batch_size": 64,
+    "hiddens": [256, 256],
+    "replay_buffer_config": {
+      "capacity": 2e6
+    },
+    "tau": 1,
+    "target_net_update_freq": 1000,
+    "num_steps_sampled_before_learning_starts": 100,
+    "ref_point": [-1.0, -1.0],
+    "pop_size": 3,
+    "exchange_every": 120,
+    "neighborhood_size": 1,
+    "scalarization_method": "ws",
+    "weight_init_method": "uniform",
+    "weight_adaptation_method": null,
+    "seed": 4850
+  },
+  "rollouts": {
+    "duration_unit": "timesteps",
+    "duration_per_worker": 360
+  }
+}
