@@ -147,8 +147,8 @@ def on_simplex(weights: np.ndarray, pop_size: int) -> bool:
 
 def test_weights(logger: Logger) -> bool:
   """
-  Uniform and random weights lie on the simplex (uniform weights are the
-  equally spaced ones)
+  Test that uniform and random weights lie on the simplex (uniform weights are
+  the equally spaced ones)
   """
   uniform = make_algo(pop_size = 5, weight_init_method = "uniform")
   random = make_algo(pop_size = 5, weight_init_method = "random")
@@ -169,7 +169,7 @@ def test_weights(logger: Logger) -> bool:
 
 def test_neighborhoods(logger: Logger) -> bool:
   """
-  Neighborhoods coincide with `nearest_neighbors` on the weights
+  Test that neighborhoods coincide with `nearest_neighbors` on the weights
   """
   algo = make_algo(
     pop_size = 6, neighborhood_size = 2, weight_init_method = "random"
@@ -190,7 +190,7 @@ def test_neighborhoods(logger: Logger) -> bool:
 
 def test_round_robin(logger: Logger) -> bool:
   """
-  Members are trained turn by turn, also across calls to `train`
+  Test that members are trained turn by turn, also across calls to `train`
   """
   calls = []
   algo = make_algo(calls)
@@ -205,8 +205,8 @@ def test_round_robin(logger: Logger) -> bool:
 
 def test_budget(logger: Logger) -> bool:
   """
-  The budget is respected and the last exchange is truncated; learners
-  receive the global step
+  Test that the budget is respected and the last exchange is truncated;
+  learners receive the global step
   """
   calls = []
   algo = make_algo(calls, exchange_every = 30)
@@ -227,8 +227,8 @@ def test_budget(logger: Logger) -> bool:
 
 def test_archive(logger: Logger) -> bool:
   """
-  The archive keeps only non-dominated copies (the first one among equal
-  evaluations), which are independent of the members
+  Test that the archive keeps only non-dominated copies (the first one among
+  equal evaluations), which are independent of the members
   """
   algo = make_algo()
   algo._update_archive([np.array([1., 0.]), np.array([0., 1.]),
@@ -262,8 +262,8 @@ def test_archive(logger: Logger) -> bool:
 
 def test_initial_evaluation(logger: Logger) -> bool:
   """
-  The population is evaluated before training only at `global_step == 0`
-  (and after every exchange)
+  Test that the population is evaluated before training only at
+  `global_step == 0` (and after every exchange)
   """
   calls = []
   algo = make_algo(calls)
@@ -285,8 +285,8 @@ def test_initial_evaluation(logger: Logger) -> bool:
 
 def test_save_load(logger: Logger) -> bool:
   """
-  `save`/`load` preserve the global step, the number of exchanges, the
-  members, the archive and the loop state
+  Test that `save`/`load` preserve the global step, the number of exchanges,
+  the members, the archive and the loop state
   """
   algo = make_algo(exchange_every = 15)
   algo.train(total_timesteps = 70)
@@ -316,8 +316,9 @@ def test_save_load(logger: Logger) -> bool:
 
 def test_shared_buffer(logger: Logger) -> bool:
   """
-  With `shared_buffer` all the members use the same buffer object, also
-  after `load` (the buffer is saved once); otherwise buffers are distinct
+  Test that, with `shared_buffer`, all the members use the same buffer
+  object, also after `load` (the buffer is saved once); otherwise buffers
+  are distinct
   """
   shared = make_algo(learner = FakeBufferLearner, shared_buffer = True)
   own = make_algo(learner = FakeBufferLearner)
@@ -342,9 +343,9 @@ def test_shared_buffer(logger: Logger) -> bool:
 
 def test_update_passes(logger: Logger) -> bool:
   """
-  After every exchange, each other member with a non-empty buffer is
-  updated `update_passes` times with the global step (never when its
-  buffer is empty); the default depends on the learner capabilities
+  Test that after every exchange, each other member with a non-empty buffer is
+  updated `update_passes` times with the global step (never when its buffer is
+  empty); the default depends on the learner capabilities
   """
   # own buffers: members are updated only after their first training
   calls = []
@@ -387,9 +388,9 @@ def test_update_passes(logger: Logger) -> bool:
 
 def test_mosac_discrete_shared_buffer(logger: Logger) -> bool:
   """
-  With MOSACDiscrete, the members share one replay buffer and the member
-  that did not collect experience is improved by the extra updates, with
-  the global step of the loop
+  Test that, with MOSACDiscrete, the members share one replay buffer and the
+  member that did not collect experience is improved by the extra updates,
+  with the global step of the loop
   """
   env = mo_gym.make("deep-sea-treasure-v0")
   algo = RL4CCMORLD(
@@ -435,9 +436,9 @@ def test_mosac_discrete_shared_buffer(logger: Logger) -> bool:
 
 def test_psa_step(logger: Logger) -> bool:
   """
-  PSA multiplies each weight by `1 + delta_adapt` where the member is not
-  worse than the closest non-dominated evaluation (ignoring its own) and
-  divides it otherwise, keeping the weights on the simplex
+  Test that PSA multiplies each weight by `1 + delta_adapt` where the member
+  is not worse than the closest non-dominated evaluation (ignoring its own)
+  and divides it otherwise, keeping the weights on the simplex
   """
   algo = make_algo(weight_adaptation_method = "PSA", delta_adapt = 0.2)
   algo.weights = np.array(
@@ -464,10 +465,10 @@ def test_psa_step(logger: Logger) -> bool:
 
 def test_psa_loop(logger: Logger) -> bool:
   """
-  With PSA, after every exchange the weights move on the simplex, every
-  member receives its new weights and the neighborhoods coincide with
-  `nearest_neighbors` on the new weights; without adaptation the weights
-  are never changed
+  Test that, with PSA, after every exchange the weights move on the simplex,
+  every member receives its new weights and the neighborhoods coincide with
+  `nearest_neighbors` on the new weights; without adaptation the weights are
+  never changed
   """
   algo = make_algo(
     pop_size = 5,
@@ -514,9 +515,9 @@ def test_psa_loop(logger: Logger) -> bool:
 
 def test_tch_ref_points(logger: Logger) -> bool:
   """
-  With `tch`, after every exchange the reference points move to the
-  componentwise maximum of their value and of the archived evaluations,
-  and every member receives its reference point
+  Test that, with `tch`, after every exchange the reference points move to the
+  componentwise maximum of their value and of the archived evaluations, and
+  every member receives its reference point
   """
   algo = make_algo(scalarization_method = "tch")
   initial = algo.ref_points.copy()
@@ -550,12 +551,9 @@ def transfer_exchanges(
     algo: RL4CCMORLD, calls: list, num: int
   ) -> Tuple[bool, bool]:
   """
-  Trains `algo` one exchange at a time; returns whether, after every
-  exchange of the first round, exactly the neighbors of the trained member
-  that come after it received its parameters (with the neighborhoods at
-  the end of the exchange, after their weight updates of that exchange)
-  and no parameters are copied afterwards, and whether the recipients
-  differ from those of the neighborhoods at the start of some exchange
+  Trains `algo` one exchange at a time; returns whether only the later
+  neighbors of the trained member receive its parameters, and only during
+  the first round, and whether the neighborhoods change during an exchange
   """
   passed = True
   changed = False
@@ -584,8 +582,8 @@ def transfer_exchanges(
 
 def test_transfer(logger: Logger) -> bool:
   """
-  During the first round, the neighbors of the trained member that have
-  not been trained yet receive its parameters after the evaluation, and
+  Test that during the first round, the neighbors of the trained member that
+  have not been trained yet receive its parameters after the evaluation, and
   continue training from them; without `transfer` nothing is copied
   """
   calls = []
@@ -608,8 +606,8 @@ def test_transfer(logger: Logger) -> bool:
 
 def test_transfer_first_round(logger: Logger) -> bool:
   """
-  The transfer happens only during the first round, also across calls to
-  `train` and after `save`/`load`
+  Test that the transfer happens only during the first round, also across
+  calls to `train` and after `save`/`load`
   """
   calls = []
   algo = make_algo(calls, transfer = True)
@@ -641,10 +639,10 @@ def test_transfer_first_round(logger: Logger) -> bool:
 
 def test_transfer_after_adaptation(logger: Logger) -> bool:
   """
-  The order is Adapt -> UpdateNeighborhood -> Cooperate: with PSA, the
-  neighbors receive the parameters after their new weights, and they are
-  chosen with the neighborhoods computed on the adapted weights (which
-  differ from the initial ones)
+  Test that the order is Adapt -> UpdateNeighborhood -> Cooperate: with PSA,
+  the neighbors receive the parameters after their new weights, and they are
+  chosen with the neighborhoods computed on the adapted weights (which differ
+  from the initial ones)
   """
   calls = []
   algo = make_algo(
@@ -665,9 +663,9 @@ def test_transfer_after_adaptation(logger: Logger) -> bool:
 
 def test_mosac_discrete_transfer(logger: Logger) -> bool:
   """
-  With MOSACDiscrete, the transfer copies all the networks (actor, critics
-  and target networks) of the trained member, while the other member keeps
-  its weights and its own optimizers on its own parameters
+  Test that, with MOSACDiscrete, the transfer copies all the networks (actor,
+  critics and target networks) of the trained member, while the other member
+  keeps its weights and its own optimizers on its own parameters
   """
   env = mo_gym.make("deep-sea-treasure-v0")
   algo = RL4CCMORLD(

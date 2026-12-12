@@ -188,8 +188,8 @@ def test_unknown_learner(logger: Logger) -> bool:
 
 def test_generator(logger: Logger) -> bool:
   """
-  Checks that the generator validates the configuration before building
-  the learners, and rejects the legacy `sharing_mechanism` key
+  Test that the generator validates the configuration before building the
+  learners, and rejects the legacy `sharing_mechanism` key
   """
   generator = MORLDGenerator()
   env_config = {
@@ -229,8 +229,8 @@ def test_generator(logger: Logger) -> bool:
 
 def test_default_learner(logger: Logger) -> bool:
   """
-  Checks that the default learner is `MOSACDiscrete` for discrete action
-  spaces and `MOSAC` otherwise, also when `RL4CCMORLD` is built directly
+  Test that the default learner is `MOSACDiscrete` for discrete action spaces
+  and `MOSAC` otherwise, also when `RL4CCMORLD` is built directly
   """
   passed = True
   spaces = {
