@@ -87,3 +87,10 @@ except ImportError as error:
   logger.warn(
     f"Could not register algorithm: {error.msg!r}."
   )
+try:
+  from RL4CC.algorithms.generators import MORLDGenerator
+  AGfactory.register("MORLD", MORLDGenerator)
+except ImportError as error:
+  logger.warn(
+    f"Could not register algorithm: {error.msg!r}."
+  )

@@ -117,7 +117,7 @@ The `learner_config` file contains the parameters used to initialize the
 learning algorithm. RL4CC supports two algorithm backends:
 
 - **Ray RLlib**, used by algorithms such as `PPO`, `DQN`, `SAC`, and `MAPPO`;
-- **MORL-Baselines**, currently used by `EnvelopeQLearning`.
+- **MORL-Baselines**, currently used by `EnvelopeQLearning` and `MORLD`.
 
 The backend is selected automatically from the algorithm registered in
 [`AGfactory`](../algorithms/generators_factory.py). Therefore, the
@@ -314,7 +314,8 @@ MAPPO. It is registered in RL4CC as `centralizedcritic`; see the
 
 For a MORL-Baselines algorithm, RL4CC instantiates the algorithm directly
 through its MORL-specific generator. The current integration registers
-`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm.
+`EnvelopeQLearning`, implemented using MORL-Baselines' `Envelope` algorithm,
+and `MORLD`, implemented using MORL-Baselines' `MORLD` algorithm.
 
 MORL-Baselines follows the
 [MO-Gymnasium API](https://github.com/Farama-Foundation/MO-Gymnasium) and
@@ -387,6 +388,112 @@ to the `Envelope` implementation using the parameter names expected by
 MORL-Baselines. Consult the
 [Envelope Q-Learning documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/envelope/)
 when adding or changing such parameters.
+
+##### MORL/D
+
+`MORLD` trains a population of single-objective policies, one per weight
+vector. The underlying learner is selected with `training.policy_name`:
+`MOSAC` (continuous actions), `MOSACDiscrete` (discrete actions) or `EUPG`.
+If `policy_name` is not specified, `MOSACDiscrete` is used when the action
+space is discrete and `MOSAC` otherwise. The `rollouts`, `evaluation`, and
+`training` sections are organized as for Envelope Q-Learning, with the
+following differences:
+
+- the RL4CC training keys are translated into the learner arguments
+  (`policy_args`):
+
+  | RL4CC key | `MOSAC` / `MOSACDiscrete` | `EUPG` |
+  | --- | --- | --- |
+  | `training.lr` | `policy_lr`, `q_lr` | `learning_rate` |
+  | `training.hiddens` | `net_arch` | `net_arch` |
+  | `training.batch_size` | `batch_size` | ignored |
+  | `training.tau` | `tau` | ignored |
+  | `training.target_network_update_freq` | `target_net_freq` | ignored |
+  | `training.num_steps_sampled_before_learning_starts` | `learning_starts` | ignored |
+  | `training.replay_buffer_config.capacity` | `buffer_size` | `buffer_size` |
+
+  A key supported only by another learner is ignored with a warning.
+- other learner arguments can be given directly in `training.policy_args`;
+  they are merged with the translated ones.
+- `training.grad_clip` and `training.num_train_batches` are not passed to
+  MORL/D and are therefore ignored.
+- the `exploration` section is ignored, since MORL/D relies on the exploration
+  strategy of the underlying learner (except for the Ray RLlib learners
+  described below).
+- `training.greedy_eval` (default `true`) makes evaluation deterministic: the
+  most likely action of each learner is used instead of a sampled one, both
+  when the population is evaluated to update the Pareto archive and when the
+  trained policies are evaluated.
+- the population is evaluated (and the Pareto archive updated) once at the
+  beginning of training and after each exchange of experience; when a
+  training iteration starts where the previous one ended, the initial
+  evaluation is skipped. The evaluation parameters (e.g.,
+  `num_eval_episodes_for_front`, `known_pareto_front`) are used in this
+  evaluation, while the experiment evaluation uses the policies stored in the
+  Pareto archive.
+- in this evaluation, each member is evaluated with
+  `evaluation_duration_per_worker` calls (default `5`) to the evaluation
+  method of its learner, each running `evaluation.num_episodes_per_policy_eval`
+  episodes; if this key is not set, the learner default is used (`5` episodes
+  for `MOSAC` and `MOSACDiscrete`, `1` for the Ray RLlib learners), i.e., 25
+  episodes per member with `MOSAC`. The key is ignored with
+  `evaluation_mode: "esr"`. `evaluation.num_eval_weights_for_eval` (default
+  `50`) sets the number of weights used to compute the expected utility of
+  the Pareto archive.
+- each training iteration performs the number of timesteps defined in the
+  `rollouts` section: when it is not a multiple of `exchange_every`, the last
+  exchange of the iteration is shortened.
+- checkpoints also store the number of timesteps performed, so that a
+  restored experiment continues from the same `global_step`.
+- with `EUPG`, set `training.evaluation_mode` to `"esr"`, since its policies
+  are conditioned on the reward accrued during the episode; in this mode the
+  Pareto front is evaluated, but `act` and `max_action` are not supported.
+
+Single-objective Ray RLlib learners can also be used as population members,
+by setting `training.policy_name` to `DQN`, `PPO` or `SAC`. Each member is
+an RLlib algorithm, configured by the corresponding RL4CC generator, that is
+trained on the rewards of the environment scalarized with its weights by a
+weighted sum. In this case:
+
+- the RL4CC training keys (e.g., `lr`, `batch_size`, `num_train_batches`,
+  `hiddens`) are passed to the RL4CC generator of the learner and translated
+  as for the corresponding RLlib algorithm; a learner configuration with
+  `rollouts`, `training` and `exploration` sections can also be given in
+  `training.policy_args.learner_config`, whose values take priority.
+- the `exploration` section is passed to the learner.
+- only `scalarization_method: "ws"` and `evaluation_mode: "ser"` are
+  supported, and `shared_buffer` cannot be used, since each RLlib algorithm
+  keeps its own replay buffer; `"transfer"` cannot be used in
+  `sharing_mechanism`, since the networks cannot be copied among RLlib
+  algorithms.
+- the RLlib algorithms are stopped when the experiment ends if `wandb`
+  logging is enabled (`debugging.logger_config.wandb_log`); otherwise, they
+  are stopped when the MORL/D algorithm is garbage collected or the process
+  exits.
+- `weight_adaptation_method: "PSA"` is rejected with the off-policy learners
+  (`DQN`, `SAC`), since the transitions already stored in their replay buffer
+  keep the reward scalarized with the previous weights.
+- the RLlib algorithms sample whole batches of experience (`PPO` samples
+  `train_batch_size` timesteps at each training step), so that each exchange
+  exceeds `exchange_every` if it is not a multiple of the batch size; a
+  warning is issued in this case.
+- the members are not improved with the experience collected by the others,
+  since the replay buffers of the RLlib algorithms are not accessible:
+  `update_passes` has no effect, and a warning is issued when it is set.
+
+An example is available in
+[`regression_tests/MORLDRaytraining`](regression_tests/MORLDRaytraining/learner_config.json).
+
+MORL/D-specific parameters (e.g., `pop_size`, `exchange_every`,
+`neighborhood_size`, `scalarization_method`, `weight_init_method`,
+`weight_adaptation_method`, `shared_buffer`, `sharing_mechanism`,
+`update_passes`) can be
+specified in the `training` section with the names expected by
+MORL-Baselines. Consult the
+[MORL/D documentation](https://lucasalegre.github.io/morl-baselines/algos/multi_policy/morld/)
+for their meaning. A working example is available in
+[`regression_tests/MORLDtraining`](regression_tests/MORLDtraining/learner_config.json)
+(generator test in [`regression_tests/MORLDgenerator`](regression_tests/MORLDgenerator/learner_config.json)).
 
 > [!WARNING]
 > The current MORL-Baselines integration supports only one rollout worker and
