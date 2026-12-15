@@ -17,16 +17,18 @@ import os
 
 
 class DeterministicPolicy:
-    def __init__(self, agent):
+    def __init__(self, agent, normalize=None):
         self.agent = agent
         self.gamma = agent.gamma
-   
+        self.normalize = normalize
+
     def eval(self, observation, weight_vector):
+        if self.normalize is not None:
+            observation = self.normalize(np.asarray(observation))
         obs_tensor = torch.as_tensor(observation).float().unsqueeze(0).to(self.agent.device)
         with torch.no_grad():
             action = self.agent.networks.actor_mean(obs_tensor)
         return action[0].cpu().numpy()
-
 class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
   """
   Backend for MORL-Baselines::PGMORL (population-based, full-run algorithm)
@@ -54,7 +56,7 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
     for agent in self.algo.archive.individuals:
       weights = self.get_weights(agent)
       res = policy_evaluation_mo(
-        DeterministicPolicy(agent), 
+        DeterministicPolicy(agent, self.normalize_observation), 
         self.eval_env, 
         w = weights, 
         rep = num_episodes
@@ -136,7 +138,8 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
     )
     os.makedirs(checkpoint_dir, exist_ok = True)
     checkpoint_file = os.path.join(checkpoint_dir, f"{self.generator.algo}.tar")
-    normalizer = self.get_eval_normalizer()
+    # the same numbers the policies were trained with
+    rms = self.get_obs_rms()
     torch.save(
       {
         "weights": [self.get_weights(agent) for agent in self.algo.archive.individuals],
@@ -145,9 +148,9 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
           agent.networks.state_dict() for agent in self.algo.archive.individuals
         ],
         "obs_rms": {
-            "mean": np.array(normalizer.obs_rms.mean),
-            "var": np.array(normalizer.obs_rms.var),
-            "count": float(np.array(normalizer.obs_rms.count)),
+            "mean": np.array(rms.mean),
+            "var": np.array(rms.var),
+            "count": float(np.array(rms.count)),
         },
       },
       checkpoint_file
@@ -176,10 +179,11 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
       agent.np_weights = weights
       self.algo.archive.individuals.append(agent)
       self.algo.archive.evaluations.append(evaluation)
+    # restore the saved average and spread, so evaluation uses them
     stats = checkpoint["obs_rms"]
     rms = RunningMeanStd(shape = stats["mean"].shape)
     rms.mean, rms.var, rms.count = stats["mean"], stats["var"], stats["count"]
-    self.get_eval_normalizer().obs_rms = rms
+    self._loaded_obs_rms = rms
     self.training_done = True                      # don't retrain on top
     self.logger.warn(
       "PGMORL policies loaded for evaluation/inference; training cannot resume"
@@ -192,19 +196,38 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
     """
     return agent.weights.detach().cpu().numpy()
 
-  def get_eval_normalizer(self):
+  def get_obs_rms(self):
     """
-    The `NormalizeObservation` wrapper of the evaluation env
+    Returns the average and spread used to normalize observations.
+
+    The policies learned on observations normalized by the training envs, so we
+    use those same numbers here. Each training env keeps its own average and
+    spread, so we merge them into one. If the policies were loaded from a
+    checkpoint, we use the numbers saved in it instead.
     """
-    wrapper = self.eval_env
-    while not isinstance(wrapper, gym.wrappers.NormalizeObservation):
-      wrapper = wrapper.env
-    return wrapper
-  
+    # loaded from a checkpoint: use the saved numbers
+    if getattr(self, "_loaded_obs_rms", None) is not None:
+      return self._loaded_obs_rms
+
+    # find the normalizer inside each training env
+    all_rms = []
+    for sub_env in self.algo.env.envs:
+      wrapper = sub_env
+      while not isinstance(wrapper, gym.wrappers.NormalizeObservation):
+        wrapper = wrapper.env
+      all_rms.append(wrapper.obs_rms)
+
+    # merge them, as if a single env had seen all the observations
+    merged = deepcopy(all_rms[0])
+    for rms in all_rms[1:]:
+      merged.update_from_moments(rms.mean, rms.var, rms.count)
+    return merged
+
   def normalize_observation(self, observation):
     """
-    Normalize the provided observation using the evaluation env's normalizer
+    Rescales an observation the same way it was rescaled during training,
+    so the policy sees the kind of numbers it learned on.
     """
-    normalizer = self.get_eval_normalizer()
-    observation = (observation - normalizer.obs_rms.mean) / np.sqrt(normalizer.obs_rms.var + normalizer.epsilon)
+    rms = self.get_obs_rms()
+    observation = (observation - rms.mean) / np.sqrt(rms.var + 1e-8)
     return np.clip(observation, -10, 10)
