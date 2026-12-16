@@ -265,6 +265,46 @@ Env: multi-agent, Discrete actions, shared reward. For QMIX expose
 
 Team rules (majority vote, etc.) stay in the environment.
 
+### Agents that finish early
+
+VDN and QMIX need every agent at every step, so an agent that finishes before
+the others stays in the episode until the end. With a single episode-wide
+`done` flag, its Q-value keeps bootstrapping after its own last step and
+enters \(Q_{\mathrm{tot}}\), so its estimation error also affects the updates
+of the agents that are still active.
+
+Set `"mask_inactive_agents": true` in `"training"` (default: `false`) to store
+two values per agent together with each transition:
+
+- `agent_dones`: 1 at the step where the agent finishes (or the episode ends);
+- `weights`: 1 if the agent was active at the beginning of the step, 0 if it
+  had already finished.
+
+For example, if A1 finishes at step 3 and A2 at step 5:
+
+| step | A1 weight | A1 done | A2 weight | A2 done |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 1 | 0 |
+| 2 | 1 | 0 | 1 | 0 |
+| 3 | 1 | 1 | 1 | 0 |
+| 4 | 0 | 0 | 1 | 0 |
+| 5 | 0 | 1 | 1 | 1 |
+
+An inactive agent enters the mixer with Q = 0, so its network gets no gradient,
+and the next value of an agent is 0 from its own last step on. With VDN,
+\(Q_{\mathrm{tot}}\) is then the sum over the active agents only; with QMIX it
+still depends on the global state.
+
+The environment must:
+
+- return `infos[agent]["active"]` at every `step()`: `False` from the step where
+  the agent finishes. An agent without this key is active until the end of the
+  episode, and an agent that has finished cannot become active again;
+- keep returning an observation for the agents that have finished, and ignore
+  their actions;
+- keep returning the shared team reward for every agent, including those that
+  have finished.
+
 ## How to add new RL methods
 
 To expand the module with generators for new algorithms:

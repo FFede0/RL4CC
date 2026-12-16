@@ -42,10 +42,15 @@ class SmokeTeamEnv(BaseMultiAgentEnvironment):
     return 6
 
   def step(self, action_dict):
+    # Agent i finishes i steps before the end of the episode.
+    acting = [
+      a for i, a in enumerate(self.agents)
+      if self.current_time + i * self.time_step < self.max_time
+    ]
     self._step_i += 1
     self.current_time += self.time_step
-    # Shared reward: prefer action 1.
-    reward = float(sum(1.0 if int(action_dict[a]) == 1 else -0.1 for a in self.agents))
+    # Shared reward of the acting agents: prefer action 1.
+    reward = float(sum(1.0 if int(action_dict[a]) == 1 else -0.1 for a in acting))
     self._state = np.array(
       [self._step_i / 10.0, reward / 3.0, 0, 0, 0, 0], dtype=np.float32
     )
@@ -60,6 +65,10 @@ class SmokeTeamEnv(BaseMultiAgentEnvironment):
     truncateds["__all__"] = False
     rewards = {a: reward for a in self.agents}
     infos = {"__common__": {"global_state": self._state.copy()}}
+    for i, a in enumerate(self.agents):
+      infos[a] = {
+        "active": self.current_time + i * self.time_step < self.max_time
+      }
     return obs, rewards, terminateds, truncateds, infos
 
 
@@ -72,7 +81,9 @@ def _env_creator(env_config):
 register_env("SmokeTeamEnv", _env_creator)
 
 
-def run_algo(algo_name: str, n_iters: int = 3) -> None:
+def run_algo(
+    algo_name: str, n_iters: int = 3, mask_inactive_agents: bool = False
+  ) -> None:
   logdir = tempfile.mkdtemp(prefix=f"smoke_{algo_name}_")
   agents = ["A1", "A2", "A3"]
   env_config = {
@@ -104,6 +115,7 @@ def run_algo(algo_name: str, n_iters: int = 3) -> None:
       "epsilon_end": 0.05,
       "epsilon_decay_iters": 10,
       "mixing_embed_dim": 16,
+      "mask_inactive_agents": mask_inactive_agents,
       "model": {
         "fcnet_hiddens": [32, 16],
         "fcnet_activation": "relu",
@@ -111,7 +123,7 @@ def run_algo(algo_name: str, n_iters: int = 3) -> None:
       },
     },
   }
-  print(f"\n=== SMOKE {algo_name} ===")
+  print(f"\n=== SMOKE {algo_name} (mask={mask_inactive_agents}) ===")
   wrapper = RL4CCAlgorithm(
     algo_name=algo_name,
     env_config=env_config,
@@ -140,12 +152,13 @@ def main():
   os.environ.setdefault("RAY_DEDUP_LOGS", "0")
   errors = []
   for name in ("VDN", "QMIX"):
-    try:
-      run_algo(name, n_iters=3)
-    except Exception as e:
-      errors.append((name, e))
-      print(f"=== SMOKE {name} FAILED: {e} ===")
-      traceback.print_exc()
+    for mask in (False, True):
+      try:
+        run_algo(name, n_iters=3, mask_inactive_agents=mask)
+      except Exception as e:
+        errors.append((name, mask, e))
+        print(f"=== SMOKE {name} (mask={mask}) FAILED: {e} ===")
+        traceback.print_exc()
   if errors:
     raise SystemExit(1)
   print("\nAll smoke tests passed.")

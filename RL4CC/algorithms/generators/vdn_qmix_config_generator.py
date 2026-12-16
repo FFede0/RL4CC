@@ -69,6 +69,7 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
     all_params.setdefault("epsilon_end", 0.05)
     all_params.setdefault("epsilon_decay_iters", 10000)
     all_params.setdefault("epsilon_decay_power", 1.0)
+    all_params.setdefault("mask_inactive_agents", False)
     if self.default_mixer == "qmix":
       all_params.setdefault("mixing_embed_dim", 32)
 
