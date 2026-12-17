@@ -4,6 +4,9 @@ VDN / QMIX for Ray 2.20 (stock QMIX is not available).
 Registered like MAPPO. Needs a multi-agent env with Discrete actions and a
 shared team reward. For QMIX, prefer infos['__common__']['global_state'] or
 env.build_global_state().
+
+Agents that finish before the episode does can be masked out of Q_tot with
+`mask_inactive_agents`; the env reports them in infos[agent]['active'].
 """
 import copy
 import random
@@ -178,6 +181,10 @@ class VDNQMIXConfig(AlgorithmConfig):
     self.epsilon_decay_iters = 10000
     self.epsilon_decay_power = 1.0
     self.state_dim = None
+    # If True, an agent that finishes before the episode does (reported by the
+    # env with infos[agent]["active"] = False) does not bootstrap past its own
+    # last step and is masked out of Q_tot in the following ones.
+    self.mask_inactive_agents = False
 
     self.model["fcnet_hiddens"] = [256, 128]
     self.model["fcnet_activation"] = "relu"
@@ -204,6 +211,7 @@ class VDNQMIXConfig(AlgorithmConfig):
       epsilon_decay_power=None,
       state_dim=None,
       grad_clip=None,
+      mask_inactive_agents=None,
       **kwargs,
     ):
     if mixer is not None:
@@ -230,6 +238,8 @@ class VDNQMIXConfig(AlgorithmConfig):
       self.state_dim = state_dim
     if grad_clip is not None:
       self.grad_clip = grad_clip
+    if mask_inactive_agents is not None:
+      self.mask_inactive_agents = mask_inactive_agents
     return super().training(**kwargs)
 
 
@@ -392,6 +402,31 @@ class VDNQMIX(Algorithm):
           actions[aid] = int(q.argmax(dim=-1).item())
     return actions
 
+  def _agent_masks(self, infos, active, done):
+    """
+    Return the per-agent done flags and weights of the current step, and the
+    agents still active after it.
+    ---
+    An agent is done at the step where it stops being active (or where the
+    episode ends). Its weight is 1 if it was active at the beginning of the
+    step, 0 if it had already finished. Agents without an "active" info are
+    active until the end of the episode.
+    """
+    if not self.config.mask_inactive_agents:
+      return (
+        np.full(self._n_agents, done, dtype=np.float32),
+        np.ones(self._n_agents, dtype=np.float32),
+        active,
+      )
+    infos = infos or {}
+    still_active = active & np.array(
+      [bool((infos.get(a) or {}).get("active", True)) for a in self._agents]
+    )
+    agent_dones = (active & ~still_active) | done
+    return (
+      agent_dones.astype(np.float32), active.astype(np.float32), still_active
+    )
+
   def _run_episode(self, env, epsilon):
     reset_out = env.reset()
     if isinstance(reset_out, tuple):
@@ -401,6 +436,7 @@ class VDNQMIX(Algorithm):
     done = False
     ep_reward = 0.0
     steps = 0
+    active = np.ones(self._n_agents, dtype=bool)
     while not done:
       state = self._global_state(env, obs_dict, infos)
       action_dict = self._select_actions(obs_dict, epsilon)
@@ -434,6 +470,7 @@ class VDNQMIX(Algorithm):
       else:
         next_obs_n = np.zeros_like(obs_n)
         next_state = state.copy()
+      agent_dones, weights, active = self._agent_masks(infos, active, done)
 
       self._buffer.push((
         obs_n,
@@ -443,6 +480,8 @@ class VDNQMIX(Algorithm):
         self._fit_state(state),
         self._fit_state(next_state),
         np.float32(done),
+        agent_dones,
+        weights,
       ))
       obs_dict = next_obs
     return ep_reward, steps
@@ -450,7 +489,8 @@ class VDNQMIX(Algorithm):
   def _train_step(self):
     cfg = self.config
     batch = self._buffer.sample(cfg.train_batch_size)
-    obs, actions, rewards, next_obs, states, next_states, dones = batch
+    (obs, actions, rewards, next_obs, states, next_states, dones,
+     agent_dones, weights) = batch
 
     obs_t = torch.as_tensor(obs, device=self._device)
     actions_t = torch.as_tensor(actions, dtype=torch.long, device=self._device)
@@ -459,12 +499,17 @@ class VDNQMIX(Algorithm):
     states_t = torch.as_tensor(states, device=self._device)
     next_states_t = torch.as_tensor(next_states, device=self._device)
     dones_t = torch.as_tensor(dones, device=self._device)
+    agent_dones_t = torch.as_tensor(agent_dones, device=self._device)
+    weights_t = torch.as_tensor(weights, device=self._device)
 
     q_taken = []
     for i, net in enumerate(self.q_nets):
       q = net(obs_t[:, i, :])
       q_taken.append(q.gather(1, actions_t[:, i : i + 1]).squeeze(1))
     agent_q = torch.stack(q_taken, dim=1)
+    if cfg.mask_inactive_agents:
+      # Inactive agents enter the mixer with Q = 0 (and get no gradient)
+      agent_q = agent_q * weights_t
     q_tot = self.mixer(agent_q, states_t)
     if q_tot.ndim > 1:
       q_tot = q_tot.reshape(agent_q.shape[0])
@@ -474,6 +519,9 @@ class VDNQMIX(Algorithm):
       for i, net in enumerate(self.target_q_nets):
         next_list.append(net(next_obs_t[:, i, :]).max(dim=1).values)
       next_agent_q = torch.stack(next_list, dim=1)
+      if cfg.mask_inactive_agents:
+        # No bootstrap from the last step of each agent on
+        next_agent_q = next_agent_q * weights_t * (1.0 - agent_dones_t)
       next_q_tot = self.target_mixer(next_agent_q, next_states_t)
       if next_q_tot.ndim > 1:
         next_q_tot = next_q_tot.reshape(next_agent_q.shape[0])
