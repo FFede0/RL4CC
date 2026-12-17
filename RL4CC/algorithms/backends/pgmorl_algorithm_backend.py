@@ -29,6 +29,8 @@ class DeterministicPolicy:
         with torch.no_grad():
             action = self.agent.networks.actor_mean(obs_tensor)
         return action[0].cpu().numpy()
+      
+      
 class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
   """
   Backend for MORL-Baselines::PGMORL (population-based, full-run algorithm)
@@ -208,7 +210,6 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
     # loaded from a checkpoint: use the saved numbers
     if getattr(self, "_loaded_obs_rms", None) is not None:
       return self._loaded_obs_rms
-
     # find the normalizer inside each training env
     all_rms = []
     for sub_env in self.algo.env.envs:
@@ -216,7 +217,6 @@ class PGMORLAlgorithmBackend(MORLAlgorithmFullRunBackend):
       while not isinstance(wrapper, gym.wrappers.NormalizeObservation):
         wrapper = wrapper.env
       all_rms.append(wrapper.obs_rms)
-
     # merge them, as if a single env had seen all the observations
     merged = deepcopy(all_rms[0])
     for rms in all_rms[1:]:

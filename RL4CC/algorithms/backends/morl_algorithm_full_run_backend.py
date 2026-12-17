@@ -30,20 +30,19 @@ class MORLAlgorithmFullRunBackend(MORLAlgorithmBackend):
         logger = logger
         )
         
-    
     def train(self) -> dict:
         """
         Run the full training procedure (only the first time it is called)
         """
         self.iteration += 1
-
         # the algorithm already ran completely: nothing left to train
         if self.training_done:
-            self.logger.warn(
-                f"{self.generator.algo} already completed its full training run"
+            raise RuntimeError(
+                f"{self.generator.algo}: train() runs the whole algorithm and has "
+                "already been done (or the policies were loaded from a checkpoint, "
+                "which cannot resume training). Full-run algorithms need "
+                "iterations = 1; set the training budget with total_timesteps."
             )
-            return self.update_train_results([])
-
         # run the whole algorithm, collecting what it logs to wandb
         with WandbMetricsCollector() as collector:
             self.algo.train(**self.get_train_arguments())

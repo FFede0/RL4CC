@@ -52,7 +52,6 @@ class PGMORLGenerator(MORLAlgorithmGenerator):
         # generate default algorithm configuration
         self.generate_default_config()
 
-
     def convert_rollout_parameters(self, all_params: dict, env_config: dict):
         """
         Defines the number of parallel environments and the training duration
@@ -134,6 +133,7 @@ class PGMORLGenerator(MORLAlgorithmGenerator):
             self.logger.warn(
                 "PGMORL ignores `sgd_minibatch_size` without `train_batch_size`"
             )
+    
     def convert_evaluation_parameters(
         self, all_params: dict, env_config: dict, eval_interval: int
         ):
@@ -181,8 +181,6 @@ class PGMORLGenerator(MORLAlgorithmGenerator):
         all_params["evaluation"].setdefault("num_eval_weights_for_front", 100)
         all_params["evaluation"].setdefault("num_eval_weights_for_eval", 50)
 
-
-
     def _register_env(self, env_config: dict, exp_logdir: str = None) -> str:
         env_id = f"PGMORL-{env_config['env_name']}-v0"
         gym.register(
@@ -191,7 +189,6 @@ class PGMORLGenerator(MORLAlgorithmGenerator):
             kwargs={"env_config": {**env_config, "exp_logdir": exp_logdir, "continuous_actions": True}},
         )
         return env_id
-
 
     def generate(
         self,
