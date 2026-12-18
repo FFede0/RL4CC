@@ -160,7 +160,9 @@ def test_algo_generators(
       f"the configuration file {exp_config_file} is not available"
     )
   total_num_tests = (
-    total_num_tests + 2 if not algo.startswith("MA") else total_num_tests + 1
+    total_num_tests + 2 if not ACGfactory.is_multiagent_only(
+      algo
+    ) else total_num_tests + 1
   )
   return num_passed_tests, total_num_tests
 
