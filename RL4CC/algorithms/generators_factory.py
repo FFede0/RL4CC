@@ -44,8 +44,17 @@ class AlgoConfigGeneratorsFactory:
     """
     generator = self.algo_config_generators.get(algo)
     if not generator:
-        raise ValueError(algo)
+      raise ValueError(algo)
     return generator(**kwargs)
+  
+  def is_multiagent_only(self, algo: str):
+    """
+    Return True if the algorithm can only be used in multi-agent environments
+    """
+    generator = self.algo_config_generators.get(algo)
+    if not generator:
+      raise ValueError(algo)
+    return generator.multiagent_only
 
 
 ## Factory initialization

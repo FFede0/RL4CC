@@ -120,7 +120,7 @@ def test_algo_generators(
   logger.log(f"test generator for algo: {algo} using {exp_config_file}")
   if os.path.exists(exp_config_file):
     # -- single agent
-    if not algo.startswith("MA"):
+    if not ACGfactory.is_multiagent_only(algo):
       logger.log("--- single agent version")
       expected_output_file = os.path.join(
         base_output_folder, f"{algo}_config.json"
@@ -140,7 +140,7 @@ def test_algo_generators(
     logger.log("--- multi-agent version")
     expected_output_file = os.path.join(
       base_output_folder, f"{algo}_config_multiagent.json"
-    ) if not algo.startswith("MA") else os.path.join(
+    ) if not ACGfactory.is_multiagent_only(algo) else os.path.join(
       base_output_folder, f"{algo}_config.json"
     )
     if os.path.exists(expected_output_file):

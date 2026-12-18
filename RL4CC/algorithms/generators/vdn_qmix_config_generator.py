@@ -21,9 +21,8 @@ from ray.rllib.algorithms import AlgorithmConfig
 
 class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
   """Shared helpers for VDN / QMIX config generators."""
-
   default_mixer = "vdn"
-
+  multiagent_only = True
   def generate_algo_config(
       self,
       env_config: dict,

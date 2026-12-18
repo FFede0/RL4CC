@@ -20,6 +20,7 @@ from ray.rllib.algorithms import AlgorithmConfig
 
 
 class MAPPOConfigGenerator(PPOConfigGenerator):
+  multiagent_only = True
   def __init__(
       self, logger: Logger = Logger(name="RL4CC-AlgoConfigGenerator")
     ):

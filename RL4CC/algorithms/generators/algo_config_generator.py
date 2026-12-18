@@ -30,6 +30,7 @@ import json
 
 class AlgoConfigGenerator(ABC):
   ParameterDomain = namedtuple("ParameterDomain", "value lower upper")
+  multiagent_only = False
   def __init__(
       self, logger: Logger = Logger(name="RL4CC-AlgoConfigGenerator")
     ):
