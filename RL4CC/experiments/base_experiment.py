@@ -159,7 +159,13 @@ class BaseExperiment(ABC):
       base_logdir = self.exp_config.get(
         "logdir"#, os.path.expanduser("~/ray_results"))
       )
-      if base_logdir is not None:
+      if self.checkpoint_path is not None and backend == "morl":
+        # resuming a MORL run, keep writing into the checkpoint's run folder
+        # (<logdir>/checkpoints/<iteration>/<algorithm>.tar)
+        self.logdir = os.path.dirname(os.path.dirname(os.path.dirname(
+          os.path.abspath(self.checkpoint_path)
+        )))
+      elif base_logdir is not None:
         self.generate_logdir(
           base_logdir,
           self.exp_config.get("algorithm"),
