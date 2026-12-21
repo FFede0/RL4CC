@@ -24,6 +24,9 @@ import json
 import os
 
 
+MERGE_STRATEGIES = ["overwrite", "average"]
+
+
 class GossipTrainingExperiment(FederatedTrainingExperiment):
   def __init__(
       self,
@@ -64,6 +67,13 @@ class GossipTrainingExperiment(FederatedTrainingExperiment):
       raise ValueError(
         "The number of models to share should be <= the number of neighbors"
       )
+    # check that the strategy used to merge the received models is supported
+    self.merge_strategy = self.exp_config.get("merge_strategy", "overwrite")
+    if self.merge_strategy not in MERGE_STRATEGIES:
+      raise ValueError(
+        f"Unknown `merge_strategy`: {self.merge_strategy}; "
+        f"available options: {MERGE_STRATEGIES}"
+      )
   
   def on_iteration_end(self, algo: Algorithm, it: int):
     # save the latest update (local) weights into the folder used by the 
@@ -85,14 +95,19 @@ class GossipTrainingExperiment(FederatedTrainingExperiment):
       pairs[agent] = self.rng.choice(
         neighbors, size = self.n_models_to_share, replace = False
       ).tolist()
+      # -- define the models to merge ("overwrite": received models only; 
+      #    "average": the agent's own model is included)
+      to_merge = pairs[agent]
+      if self.merge_strategy == "average":
+        to_merge = [agent] + pairs[agent]
       # -- aggregate
       agg_weigths_agent = self.aggregate(
-        {n: weights[n] for n in pairs[agent]}, 
-        pairs[agent], 
+        {n: weights[n] for n in to_merge}, 
+        to_merge, 
         self.networks_to_aggregate, 
         self.private_layers
       )
-      agg_weights[agent] = agg_weigths_agent[pairs[agent][0]]
+      agg_weights[agent] = agg_weigths_agent[to_merge[0]]
     # save the aggregated weights
     with open(os.path.join(weights_folder, "agg_weights.json"), "w") as ost:
       json.dump(

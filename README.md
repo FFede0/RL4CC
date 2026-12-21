@@ -325,7 +325,10 @@ the federated experiment and reuses the same local-training and aggregation
 helper functions. The key difference is that aggregation is no longer global 
 across all agents at each round. Instead, each agent samples a subset of 
 neighbors from a user-provided neighborhood graph and only those sampled 
-models participate in the aggregation for that agent in that round.
+models participate in the aggregation for that agent in that round. By 
+default (`merge_strategy = "overwrite"`), the agent's own model is replaced by 
+the mean of the sampled ones; with `merge_strategy = "average"`, the agent's 
+own model is also included in the mean.
 
 The (automatically generated) log directory name for gossip experiments uses 
 the pattern `{algo}gossip_{env_name}_{timestamp}`. As in federated training, 
