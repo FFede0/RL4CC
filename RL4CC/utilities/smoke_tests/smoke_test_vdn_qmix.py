@@ -102,15 +102,17 @@ def run_algo(
     },
     "rollouts": {
       "num_rollout_workers": 0,
+      "duration_per_worker": 2
     },
     "training": {
       "lr": 5e-4,
       "gamma": 0.99,
       "batch_size": 16,
-      "episodes_per_iter": 2,
-      "gradient_steps_per_iter": 5,
+      "num_train_batches": 5,
       "target_network_update_freq": 2,
-      "replay_buffer_capacity": 1000,
+      "replay_buffer_config": {
+        "capacity": 1000
+      },
       "epsilon_start": 1.0,
       "epsilon_end": 0.05,
       "epsilon_decay_iters": 10,
