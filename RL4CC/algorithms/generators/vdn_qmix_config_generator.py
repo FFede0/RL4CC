@@ -23,6 +23,15 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
   """Shared helpers for VDN / QMIX config generators."""
   default_mixer = "vdn"
   multiagent_only = True
+  def __init__(self, logger: Logger = ...):
+    super().__init__(logger)
+    self._protected_keys = [
+      # (key, key group)
+      ("episodes_per_iter", "rollouts"),
+      ("gradient_steps_per_iter", "training"),
+      ("replay_buffer_capacity", "training")
+    ]
+  
   def generate_algo_config(
       self,
       env_config: dict,
@@ -71,6 +80,8 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
     all_params.setdefault("mask_inactive_agents", False)
     if self.default_mixer == "qmix":
       all_params.setdefault("mixing_embed_dim", 32)
+    
+    all_params["create_env_on_driver"] = True
 
     if "model" not in all_params:
       all_params["model"] = {}
@@ -78,6 +89,30 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
     all_params["model"].setdefault("fcnet_hiddens", [256, 128])
     all_params["model"].setdefault("fcnet_activation", "relu")
     return all_params
+  
+  def convert_rollout_parameters(self, all_params: dict, env_config: dict):
+    """
+    Defines the appropriate parameters related to the definition and
+    behavior of rollout workers, according to the provided keys
+    """
+    if all_params.get("num_rollout_workers", 1) > 1:
+      raise ValueError(
+        "VDN/QMIX algorithms currently support only a single rollout worker"
+      )
+    # duration unit
+    unit = "episodes"
+    if "duration_unit" in all_params:
+      unit = all_params.pop("duration_unit")
+      if unit != "episodes":
+        raise ValueError(f"ERROR: invalid `duration_unit` {unit}")
+    # duration
+    if "duration_per_worker" in all_params:
+      duration = all_params.pop("duration_per_worker")
+      all_params["episodes_per_iter"] = duration
+      n_steps = self.compute_num_steps_per_episode(env_config)
+      all_params["rollout_fragment_length"], _, _ = self.scale_parameter(
+        duration, scale_factor = n_steps
+      )
 
   def convert_training_parameters(self, all_params: dict):
     if "batch_size" in all_params:

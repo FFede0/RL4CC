@@ -195,6 +195,16 @@ class VDNQMIXConfig(AlgorithmConfig):
     self.rollout_fragment_length = 1
     self.batch_mode = "complete_episodes"
     self.simple_optimizer = True
+  
+  def env_runners(
+      self,
+      *,
+      episodes_per_iter=None,
+      **kwargs
+    ):
+    if episodes_per_iter is not None:
+      self.episodes_per_iter = episodes_per_iter
+    return super().env_runners(**kwargs)
 
   def training(
       self,
@@ -203,7 +213,6 @@ class VDNQMIXConfig(AlgorithmConfig):
       mixing_embed_dim=None,
       replay_buffer_capacity=None,
       target_network_update_freq=None,
-      episodes_per_iter=None,
       gradient_steps_per_iter=None,
       epsilon_start=None,
       epsilon_end=None,
@@ -222,8 +231,6 @@ class VDNQMIXConfig(AlgorithmConfig):
       self.replay_buffer_capacity = replay_buffer_capacity
     if target_network_update_freq is not None:
       self.target_network_update_freq = target_network_update_freq
-    if episodes_per_iter is not None:
-      self.episodes_per_iter = episodes_per_iter
     if gradient_steps_per_iter is not None:
       self.gradient_steps_per_iter = gradient_steps_per_iter
     if epsilon_start is not None:
