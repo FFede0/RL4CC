@@ -140,7 +140,7 @@ class ValueDecompPolicy(Policy):
 
   def set_weights(self, weights):
     self.q_net.load_state_dict(
-      {k: torch.as_tensor(v, device=self.device) for k, v in weights.items()}
+      {k: torch.tensor(v, device=self.device) for k, v in weights.items()}
     )
 
   def get_state(self):
