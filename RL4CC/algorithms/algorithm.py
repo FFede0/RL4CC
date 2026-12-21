@@ -59,7 +59,8 @@ class Algorithm:
         logger = self.logger
       )
     elif self.generator.backend == "morl":
-      self.backend = MORLAlgorithmBackend(
+      backend_class = getattr(self.generator, "backend_class", MORLAlgorithmBackend)
+      self.backend = backend_class(
         generator = self.generator,
         checkpoint_path = checkpoint_path,
         env_config = env_config,
