@@ -110,6 +110,7 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
       duration = all_params.pop("duration_per_worker")
       all_params["episodes_per_iter"] = duration
       n_steps = self.compute_num_steps_per_episode(env_config)
+      all_params["_RL4CC_INTERNALS_num_steps_per_episode"] = n_steps
       all_params["rollout_fragment_length"], _, _ = self.scale_parameter(
         duration, scale_factor = n_steps
       )
@@ -129,7 +130,11 @@ class _VDNQMIXConfigGeneratorBase(AlgoConfigGenerator):
       f"per training iteration (VDN/QMIX local loop)",
       1,
     )
-    return self.ParameterDomain(value=episodes, lower=episodes, upper=episodes)
+    return self.ParameterDomain(
+      value = episodes * algo_config["_RL4CC_INTERNALS_num_steps_per_episode"], 
+      lower = episodes * algo_config["_RL4CC_INTERNALS_num_steps_per_episode"], 
+      upper = episodes * algo_config["_RL4CC_INTERNALS_num_steps_per_episode"]
+    )
 
   def count_trained_steps(self, algo_config: AlgorithmConfig):
     tbs = algo_config.get("train_batch_size", 64)

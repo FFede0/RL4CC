@@ -288,7 +288,8 @@
     "_enable_rl_module_and_learner": false,
     "_enable_env_runner_and_connector_v2": false,
     "enable_rl_module_and_learner": false,
-    "enable_env_runner_and_connector_v2": false
+    "enable_env_runner_and_connector_v2": false,
+    "_RL4CC_INTERNALS_num_steps_per_episode": 360
   },
   "callbacks": {
     "callbacks_class": "ray.rllib.algorithms.callbacks.DefaultCallbacks"
