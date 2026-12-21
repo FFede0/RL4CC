@@ -1,0 +1,13 @@
+{
+  "algorithm": "QMIX",
+  "env_config_file": "config_files/regression_tests/QMIXtraining/env_config.json",
+  "ray_config_file": "config_files/regression_tests/QMIXtraining/ray_config.json",
+  "logdir": "utilities/regression_tests/LOGDIR/QMIXtraining",
+  "evaluation_interval": 1,
+  "logger": {
+    "verbosity": 1
+  },
+  "stopping_criteria": {
+    "max_iterations": 10
+  }
+}

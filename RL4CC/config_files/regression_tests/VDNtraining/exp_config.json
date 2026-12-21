@@ -1,0 +1,13 @@
+{
+  "algorithm": "VDN",
+  "env_config_file": "config_files/regression_tests/VDNtraining/env_config.json",
+  "ray_config_file": "config_files/regression_tests/VDNtraining/ray_config.json",
+  "logdir": "utilities/regression_tests/LOGDIR/VDNtraining",
+  "evaluation_interval": 1,
+  "logger": {
+    "verbosity": 1
+  },
+  "stopping_criteria": {
+    "max_iterations": 10
+  }
+}
