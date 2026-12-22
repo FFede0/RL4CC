@@ -166,7 +166,7 @@ def build_dqn_replay_buffer(body, policy) -> List[SampleBatch]:
     SampleBatch.UNROLL_ID: np.arange(num_transitions, dtype=np.int64),
     SampleBatch.AGENT_INDEX: np.zeros(num_transitions, dtype=np.int64),
     SampleBatch.T: timesteps,
-    SampleBatch.WEIGHTS: np.ones(num_transitions, dtype=np.float32),
+    "weights": np.ones(num_transitions, dtype=np.float32)
   }
   # sample batches
   rng = np.random.default_rng(body.seed)
