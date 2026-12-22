@@ -458,11 +458,16 @@ def post_action_request(body: ActionRequest):
     logger.log(f"  Formatted observation: {observation}", 2)
     # require action
     explore = agent_parameters.get("explore", False)
-    logger.log(f"Interrogating the agent (explore={explore})...", 0)
+    weight = agent_parameters.get("weight", None)
+    logger.log(
+      f"Interrogating the agent (explore={explore}; weight={weight})...", 0
+    )
     # A training request mutates the same policy object, so action computation
     # and training must not access it concurrently.
     with algo_lock:
-      action = algo.compute_single_action(observation, explore)
+      action = algo.compute_single_action(
+        observation, explore = explore, weight = weight
+      )
     logger.log(f"Chosen action: {action}", 2)
     logger.log("Agent interrogated.", 1)
     dec_action = JSONResponse(
