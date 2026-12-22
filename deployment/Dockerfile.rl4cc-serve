@@ -20,12 +20,13 @@ ENV APP_BOOTSTRAP_MODULES=""
 # ------------------------------------------------------------------
 # System dependencies
 # ------------------------------------------------------------------
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends\
     build-essential \
+    curl \
     gcc \
     g++ \
-    curl \
     git \
+    libgmp-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------------------------------
