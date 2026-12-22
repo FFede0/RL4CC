@@ -440,7 +440,7 @@ curl -L \
 3. build the image:
 
 ```shell
-IMG_TAG=26.11.12
+IMG_TAG=26.12.22
 docker build -t rl4cc/serve:${IMG_TAG} --build-arg RL4CC_TAG=${RL4CC_TAG} .
 ```
 
@@ -634,16 +634,23 @@ curl -X POST http://localhost:8000/train \
     "rewards": [0.5, -0.1],
     "next_observations": [[0.20, 0.40], [0.10, 0.20]],
     "terminateds": [false, true],
-    "gradient_steps": 1
+    "batch_size": 1,
+    "num_train_batches": 2,
+    "seed": 4850
   }'
 ```
 
 `terminateds`, `truncateds`, `infos`, `episode_id`/`episode_ids`, and
 `timesteps` are optional. The endpoint defaults terminal flags to `false`, uses
 one episode ID for the batch, and generates consecutive timesteps if they are
-not supplied. `policy_id` defaults to `default_policy`, `gradient_steps`
-defaults to 1, and `update_target` defaults to `true`. Updates change the model
-in memory; use `/checkpoint` to persist them.
+not supplied. `policy_id` defaults to `default_policy`, `num_train_batches`
+defaults to 1, `batch_size` defaults to 64, and `update_target` defaults to 
+`true`. Updates change the model in memory; use `/checkpoint` to persist them.
+
+> [!CAUTION]
+> `num_train_batches` batches of size `batch_size` are sampled at random for 
+> training (set the `seed` for reproducibility). The provided `batch_size` 
+> must be at least as large as the number of provided transitions.
 
 #### Save the current agent checkpoint
 

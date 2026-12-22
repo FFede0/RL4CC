@@ -19,11 +19,7 @@ from RL4CC.algorithms.algorithm import Algorithm
 
 from ray.rllib.connectors.agent.obs_preproc import ObsPreprocessorConnector
 from ray.rllib.utils.typing import AgentConnectorDataType
-from ray.rllib.policy.sample_batch import (
-  DEFAULT_POLICY_ID, 
-  MultiAgentBatch, 
-  SampleBatch
-)
+from ray.rllib.policy.sample_batch import DEFAULT_POLICY_ID, SampleBatch
 
 from gymnasium.spaces.utils import flatten as flatten_gym_observation
 from gymnasium.spaces import Dict as gdict, Tuple as gtuple
@@ -81,7 +77,7 @@ settings = Settings()
 ##############################################################################
 # HELPER FUNCTIONS
 ##############################################################################
-def build_dqn_replay_buffer(body, policy) -> MultiAgentBatch:
+def build_dqn_replay_buffer(body, policy) -> List[SampleBatch]:
   """
   Build the legacy RLlib DQN replay batch from a generic JSON request.
 
@@ -104,6 +100,11 @@ def build_dqn_replay_buffer(body, policy) -> MultiAgentBatch:
   if len(body.rewards) != num_transitions:
     raise ValueError(
       f"expected {num_transitions} rewards, received {len(body.rewards)}"
+    )
+  if body.batch_size > num_transitions:
+    raise ValueError(
+      f"batch_size ({body.batch_size}) cannot exceed "
+      f"the number of available transitions ({num_transitions})"
     )
   # flatten observation spaces to obtain a DQN batch
   try:
@@ -152,8 +153,8 @@ def build_dqn_replay_buffer(body, policy) -> MultiAgentBatch:
     raise ValueError(
       f"expected {num_transitions} infos, received {len(infos)}"
     )
-  # define batch
-  sample_batch = SampleBatch({
+  # create full replay buffer
+  replay_data = {
     SampleBatch.OBS: observations,
     SampleBatch.NEXT_OBS: next_observations,
     SampleBatch.ACTIONS: actions,
@@ -165,12 +166,18 @@ def build_dqn_replay_buffer(body, policy) -> MultiAgentBatch:
     SampleBatch.UNROLL_ID: np.arange(num_transitions, dtype=np.int64),
     SampleBatch.AGENT_INDEX: np.zeros(num_transitions, dtype=np.int64),
     SampleBatch.T: timesteps,
-    "weights": np.ones(num_transitions, dtype=np.float32),
-  })
-  return MultiAgentBatch(
-    policy_batches = {body.policy_id: sample_batch}, 
-    env_steps = sample_batch.count
-  )
+    SampleBatch.WEIGHTS: np.ones(num_transitions, dtype=np.float32),
+  }
+  # sample batches
+  rng = np.random.default_rng(body.seed)
+  sampled_batches = []
+  for _ in range(body.num_train_batches):
+    indices = rng.choice(
+      num_transitions, size = body.batch_size, replace = False
+    )
+    batch_data = {key: values[indices] for key, values in replay_data.items()}
+    sampled_batches.append(SampleBatch(batch_data))
+  return sampled_batches
 
 
 def build_logger(tag: str) -> Logger:
@@ -389,7 +396,9 @@ class TrainRequest(BaseModel):
   episode_ids: Optional[List[int]] = None
   timesteps: Optional[List[int]] = None
   policy_id: str = DEFAULT_POLICY_ID
-  gradient_steps: int = 1
+  num_train_batches: int = 1
+  batch_size: int = 64
+  seed: Optional[int] = None
   update_target: bool = True
 
 
@@ -523,11 +532,9 @@ def post_train_request(body: TrainRequest):
       policy = algo.get_policy(body.policy_id)
       if policy is None:
         raise ValueError(f"unknown policy_id: {body.policy_id}")
-      replay_batch = replay_builder(body, policy)
-      dqn_batch = replay_batch.policy_batches[body.policy_id]
+      sampled_batches = replay_builder(body, policy)
       training_results = [
-        policy.learn_on_batch(dqn_batch)
-        for _ in range(body.gradient_steps)
+        policy.learn_on_batch(batch) for batch in sampled_batches
       ]
       if body.update_target and hasattr(policy, "update_target"):
         policy.update_target()
@@ -538,8 +545,7 @@ def post_train_request(body: TrainRequest):
       "algorithm": algo_to_train,
       "last_iteration": last_iteration,
       "policy_id": body.policy_id,
-      "transitions": dqn_batch.count,
-      "gradient_steps": body.gradient_steps,
+      "num_train_batches": len(sampled_batches),
       "training_results": training_results,
     }
     return JSONResponse(
