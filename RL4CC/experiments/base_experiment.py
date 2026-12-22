@@ -80,6 +80,9 @@ class BaseExperiment(ABC):
       )
     # based on the algorithm, identify backend
     backend = AGfactory.get_backend(self.exp_config["algorithm"])
+    # iteration of the checkpoint a MORL run is resumed from (None otherwise)
+    self.resumed_from = None
+    
     # if a previous checkpoint path is provided...
     if "from_checkpoint" in self.exp_config and backend == "ray":
       self.checkpoint_path = os.path.abspath(
@@ -159,7 +162,20 @@ class BaseExperiment(ABC):
       base_logdir = self.exp_config.get(
         "logdir"#, os.path.expanduser("~/ray_results"))
       )
-      if base_logdir is not None:
+      if self.checkpoint_path is not None and backend == "morl":
+        # resuming a MORL run, keep writing into the checkpoint's run folder
+        # (<logdir>/checkpoints/<iteration>/<algorithm>.tar)
+        self.logdir = os.path.dirname(os.path.dirname(os.path.dirname(
+          os.path.abspath(self.checkpoint_path)
+        )))
+        # the iteration of the checkpoint (name of its folder)
+        self.resumed_from = int(os.path.basename(os.path.dirname(
+          os.path.abspath(self.checkpoint_path)
+        )))
+        # drop what was written after the checkpoint (e.g. by a run that crashed)
+        self.drop_results_after_checkpoint()
+      elif base_logdir is not None:
+        # a fresh run
         self.generate_logdir(
           base_logdir,
           self.exp_config.get("algorithm"),
@@ -188,6 +204,28 @@ class BaseExperiment(ABC):
       os.path.abspath(base_logdir), f"{algo}_{env_name}_{now}"
     )
     os.makedirs(self.logdir, exist_ok=True)
+    
+  def drop_results_after_checkpoint(self):
+    """
+    When resuming, remove the training and evaluation results written after
+    the checkpoint, so that they are not counted twice
+    """
+    results_file = os.path.join(self.logdir, "progress.csv")
+    if os.path.exists(results_file):
+      import pandas as pd
+      results = pd.read_csv(results_file)
+      results = results[results["training_iteration"] <= self.resumed_from]
+      results.to_csv(results_file, index = False)
+    evaluations_file = os.path.join(self.logdir, "evaluations.json")
+    if os.path.exists(evaluations_file):
+      with open(evaluations_file, "r") as f:
+        evaluations = json.load(f)
+      evaluations["evaluations"] = [
+        e for e in evaluations["evaluations"]
+        if e["after_training_iteration"] <= self.resumed_from
+      ]
+      with open(evaluations_file, "w") as f:
+        json.dump(evaluations, f, indent = 4)
 
   def define_checkpoint_config(self):
     """
@@ -205,17 +243,20 @@ class BaseExperiment(ABC):
     Write the environment and experiment configuration files into the
     experiment logdir
     """
+    config_dir = os.path.join(self.logdir, "complete_config")
+    if self.resumed_from is not None:
+      config_dir = os.path.join(config_dir, f"resumed_from_{self.resumed_from}")
     # write environment configuration file
     if self.env_config is not None:
       write_config_file(
         json.dumps(self.env_config, indent = 2),
-        os.path.join(self.logdir, "complete_config"),
+        config_dir,
         "env_config.json"
       )
     # write experiment configuration file
     write_config_file(
       json.dumps(self.exp_config, indent = 2),
-      os.path.join(self.logdir, "complete_config"),
+      config_dir,
       "exp_config.json"
     )
 

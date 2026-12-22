@@ -26,6 +26,7 @@ import numpy as np
 import wandb
 import torch
 import os
+import json
 
 
 class MORLAlgorithmBackend(AlgorithmBackend):
@@ -193,6 +194,9 @@ class MORLAlgorithmBackend(AlgorithmBackend):
       save_dir = checkpoint_dir, 
       filename = self.generator.algo
     )
+    # Save the step counter in a separate json file
+    with open(os.path.join(checkpoint_dir, "counters.json"), "w") as f:
+      json.dump({"global_step": int(self.algo.global_step)}, f)
     last_checkpoint = os.path.join(
       checkpoint_dir, f"{self.generator.algo}.tar"
     )
@@ -217,6 +221,11 @@ class MORLAlgorithmBackend(AlgorithmBackend):
         "load_replay_buffer", True
       )
     )
+    # restore the step counter saved in save_checkpoint
+    counters_file = os.path.join(os.path.dirname(path), "counters.json")
+    if os.path.exists(counters_file):
+      with open(counters_file, "r") as f:
+        self.algo.global_step = json.load(f)["global_step"]
     # restore information concerning the last executed iteration
     self.iteration = int(os.path.basename(os.path.split(path)[0])) + 1
   
