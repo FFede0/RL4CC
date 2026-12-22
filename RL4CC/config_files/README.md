@@ -599,6 +599,16 @@ The gossip experiment adds the following non-mandatory configuration fields
 on top of [the federated ones](#federated-rl-experiments):
 - `n_models_to_share`: by default, 1. Denotes the number of neighbors sampled 
   (without replacement) for aggregation by each agent at each round.
+- `merge_strategy`: by default, `"overwrite"`. Denotes how each agent merges 
+  the models received from the sampled neighbors:
+  - `"overwrite"`: the agent's model is replaced by the mean of the 
+    `n_models_to_share` received models (its own weights are discarded). 
+    Layers that are not aggregated (e.g., `private_layers`) are taken from the 
+    first sampled neighbor.
+  - `"average"`: the agent's own model is included in the mean, which is 
+    therefore computed over `n_models_to_share + 1` models (e.g., with 
+    `n_models_to_share = 2`, two neighbors and the agent itself). Layers that 
+    are not aggregated keep the agent's own weights.
 - `exp_seed`: seed used to initialize the NumPy random generator that selects 
   the neighbors to ensure reproducibility.
 
@@ -620,6 +630,7 @@ A minimal example is:
   "networks_to_aggregate": ["policy"],
   "private_layers": ["critic"],
   "n_models_to_share": 1,
+  "merge_strategy": "overwrite",
   "exp_seed": 4850,
   "n_train_iterations_before_federation_starts": 10,
   "stopping_criteria": {
