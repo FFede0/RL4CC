@@ -419,13 +419,21 @@ algo = Algorithm(
   checkpoint_path = settings.INPUT_CHECKPOINT_DIR,
   env_config = None if AGfactory.get_backend(
     settings.config["algorithm"]
-  ) != "morl" else settings.config.get(
-    "env_config", load_config_file(settings.config["env_config_file"])
+  ) != "morl" else (
+    settings.config[
+      "env_config"
+    ] if "env_config" in settings.config else load_config_file(
+      settings.config["env_config_file"]
+    )
   ),
   learner_config = None if AGfactory.get_backend(
     settings.config["algorithm"]
-  ) != "morl" else settings.config.get(
-    "learner_config", load_config_file(settings.config["learner_config_file"])
+  ) != "morl" else (
+    settings.config[
+      "learner_config"
+    ] if "learner_config" in settings.config else load_config_file(
+      settings.config["learner_config_file"]
+    )
   )
 )
 last_iteration = algo.last_iteration()
