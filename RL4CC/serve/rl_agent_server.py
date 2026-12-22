@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 from RL4CC.utilities.common import load_config_file, NumpyEncoder
+from RL4CC.algorithms.generators_factory import AGfactory
 from RL4CC.log_and_report.rl4cc_logger import Logger
 from RL4CC.algorithms.algorithm import Algorithm
 
@@ -414,7 +415,18 @@ class CheckpointRequest(BaseModel):
 ##############################################################################
 app = FastAPI()
 algo = Algorithm(
-  settings.config["algorithm"], checkpoint_path = settings.INPUT_CHECKPOINT_DIR
+  settings.config["algorithm"], 
+  checkpoint_path = settings.INPUT_CHECKPOINT_DIR,
+  env_config = None if AGfactory.get_backend(
+    settings.config["algorithm"]
+  ) != "morl" else settings.config.get(
+    "env_config", load_config_file(settings.config["env_config_file"])
+  ),
+  learner_config = None if AGfactory.get_backend(
+    settings.config["algorithm"]
+  ) != "morl" else settings.config.get(
+    "learner_config", load_config_file(settings.config["learner_config_file"])
+  )
 )
 last_iteration = algo.last_iteration()
 algo_lock = RLock()
