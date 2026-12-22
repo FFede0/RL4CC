@@ -216,18 +216,18 @@ class MORLAlgorithmBackend(AlgorithmBackend):
         f"ERROR: checkpoint path {path} does not exist"
       )
     self.algo.load(
-      path, 
+      os.path.join(path, f"{self.generator.algo}.tar"), 
       load_replay_buffer = self.additional_params.get(
         "load_replay_buffer", True
       )
     )
     # restore the step counter saved in save_checkpoint
-    counters_file = os.path.join(os.path.dirname(path), "counters.json")
+    counters_file = os.path.join(path, "counters.json")
     if os.path.exists(counters_file):
       with open(counters_file, "r") as f:
         self.algo.global_step = json.load(f)["global_step"]
     # restore information concerning the last executed iteration
-    self.iteration = int(os.path.basename(os.path.split(path)[0])) + 1
+    self.iteration = int(os.path.basename(path)) + 1
   
   def update_train_results(self, records):
     results = {
