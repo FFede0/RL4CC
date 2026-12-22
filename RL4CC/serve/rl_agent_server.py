@@ -521,8 +521,8 @@ def post_train_request(body: TrainRequest):
       raise ValueError(
         f"online training is not implemented for algorithm {algo_to_train}"
       )
-    if body.gradient_steps < 1:
-      raise ValueError("gradient_steps must be at least one")
+    if body.num_train_batches < 1:
+      raise ValueError("num_train_batches must be at least one")
     logger.log(
       f"Receiving {len(body.observations)} transition(s) for {algo_to_train}"
     )
