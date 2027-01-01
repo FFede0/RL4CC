@@ -137,38 +137,9 @@ cd RL4CC
 pip install ".[ray220]"
 ```
 
-### Install RL4CC with morl-baselines 1.3.0
+### Install RL4CC with MORL
 
-If you intend to use RL4CC with MORL-Baselines 1.3.0, install the 
-`morl` dependency profile:
-```
-pip install "RL4CC[morl] @ git+https://github.com/FFede0/RL4CC.git"
-```
-
-The `morl` identifier refers to a dependency profile, not to a particular 
-version of the RL4CC source code. Therefore, installing from the GitHub 
-repository always uses the current RL4CC implementation. To select the same 
-dependency profile when installing from a local clone of the repository, run:
-```
-git clone https://github.com/FFede0/RL4CC.git
-cd RL4CC
-pip install ".[morl]"
-```
-
-### Install RL4CC with ray and morl-baselines (recommended)
-
-The two profiles above can be combined to install RL4CC together with 
-both Ray 2.20.0 and MORL-Baselines 1.3.0. Run:
-```
-pip install "RL4CC[ray220,morl] @ git+https://github.com/FFede0/RL4CC.git"
-```
-
-or:
-```
-git clone https://github.com/FFede0/RL4CC.git
-cd RL4CC
-pip install ".[ray220,morl]"
-```
+Follow the [IPRO installation guide](docs/ipro_integration/architecture_a.md) for the patched MORL backend and Envelope Q-Learning.
 
 > [!NOTE]
 > While RL4CC has been tested with Ray versions 2.8.1, 2.10.0, 2.20.0
@@ -716,5 +687,9 @@ versions up to 2.20.0. Carefully select an appropriate version of the
 official Ray documentation when looking for additional information. [↩](#a1)
 
 <b id="f2">[2]</b> The RL4CC library has been developed and tested considering 
-MORL-Baselines version 1.3.0. Carefully select an appropriate version of 
+MORL-Baselines version 1.3.0+ipro.1. Carefully select an appropriate version of
 the official documentation when looking for additional information. [↩](#a2)
+
+### IPRO
+
+See [Architecture A, configuration and policy inference](docs/ipro_integration/architecture_a.md) for executable two- and three-objective examples.

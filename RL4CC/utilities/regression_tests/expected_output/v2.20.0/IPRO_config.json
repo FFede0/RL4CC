@@ -1,0 +1,40 @@
+{
+  "morl_init_config": {
+    "method": "IPRO-2D",
+    "env_id": "BaseMultiObjectiveEnvironment",
+    "dimensions": 2,
+    "tolerance": 1e-06,
+    "max_iterations": 1,
+    "seed": 7,
+    "direction": "maximize",
+    "reset_agent": false,
+    "scale": 100,
+    "offset": 1,
+    "device": "cpu",
+    "aug": 0.1,
+    "gamma": 0.99,
+    "ent_coef": 0.01,
+    "clip_vloss": true,
+    "clip_coef": 0.2,
+    "gae_lambda": 0.95,
+    "num_minibatches": 2,
+    "num_steps": 8,
+    "anneal_lr": true,
+    "max_grad_norm": 0.5,
+    "learning_rate": 0.00025,
+    "update_epochs": 1,
+    "vf_coef": 0.5,
+    "norm_adv": true,
+    "target_kl": null,
+    "mc_k": 2,
+    "iter_total_timesteps": 8
+  },
+  "morl_train_config": {
+    "ref_point": [
+      0.0,
+      0.0
+    ],
+    "deterministic": false,
+    "evaluation": {}
+  }
+}

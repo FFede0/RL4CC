@@ -87,3 +87,9 @@ except ImportError as error:
   logger.warn(
     f"Could not register algorithm: {error.msg!r}."
   )
+
+try:
+  from RL4CC.algorithms.generators.ipro_generator import IPROGenerator
+  AGfactory.register("IPRO", IPROGenerator)
+except ImportError as error:
+  logger.warn(f"Could not register IPRO: {error.msg!r}.")

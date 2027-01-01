@@ -59,7 +59,13 @@ class Algorithm:
         logger = self.logger
       )
     elif self.generator.backend == "morl":
-      self.backend = MORLAlgorithmBackend(
+      backend = MORLAlgorithmBackend
+      if algo_name == "IPRO":
+        if multiagent:
+          raise ValueError("IPRO requires a single-agent environment")
+        from RL4CC.algorithms.backends.ipro_backend import IPROBackend
+        backend = IPROBackend
+      self.backend = backend(
         generator = self.generator,
         checkpoint_path = checkpoint_path,
         env_config = env_config,

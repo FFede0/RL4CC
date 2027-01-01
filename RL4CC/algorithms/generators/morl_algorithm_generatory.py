@@ -116,9 +116,13 @@ class MORLAlgorithmGenerator(ABC):
     if eval_env_config is not None:
       updated_eval_env_config = deepcopy(eval_env_config)
       updated_eval_env_config["exp_logdir"] = exp_logdir
-    eval_env = mo_gym.make(
-      env_config["env_name"], env_config = updated_eval_env_config
-    )
+    try:
+      eval_env = mo_gym.make(
+        env_config["env_name"], env_config = updated_eval_env_config
+      )
+    except Exception:
+      env.close()
+      raise
     return env, eval_env
   
   def process_config_parameters(

@@ -1,0 +1,8 @@
+{
+  "algorithm": "IPRO",
+  "env_config_file": "config_files/regression_tests/IPROgenerator/env_config.json",
+  "learner_config_file": "config_files/regression_tests/IPROgenerator/learner_config.json",
+  "logdir": "utilities/regression_tests/LOGDIR/IPRO",
+  "evaluation_interval": 1,
+  "stopping_criteria": {"max_iterations": 1}
+}

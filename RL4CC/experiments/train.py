@@ -148,6 +148,11 @@ class TrainingExperiment(BaseExperiment):
     configuration file
     """
     # list possible stopping criteria
+    if self.exp_config["algorithm"] == "IPRO":
+      if self.exp_config["stopping_criteria"] != {"max_iterations": 1}:
+        raise ValueError("IPRO requires one RL4CC iteration. Set training.max_iterations for the native loop.")
+      if not isinstance(self.evaluation_interval, (int, float)) or not self.evaluation_interval > 0:
+        raise ValueError("IPRO evaluation_interval must be positive or omitted")
     stop_on_max_iter = None
     for key, value in self.exp_config["stopping_criteria"].items():
       if key == "max_iterations":

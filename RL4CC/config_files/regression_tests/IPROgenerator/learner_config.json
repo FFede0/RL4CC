@@ -1,0 +1,17 @@
+{
+  "training": {
+    "seed": 7,
+    "device": "cpu",
+    "max_iterations": 1,
+    "ref_point": [0, 0],
+    "oracle": {
+      "num_steps": 8,
+      "num_minibatches": 2,
+      "update_epochs": 1,
+      "mc_k": 2
+    }
+  },
+  "rollouts": {"duration_unit": "timesteps", "duration_per_worker": 8, "num_rollout_workers": 1},
+  "evaluation": {"deterministic": false},
+  "debugging": {"logger_config": {"wandb_log": false}}
+}
