@@ -19,6 +19,7 @@ from morl_baselines.multi_policy.ipro.ipro_2d import IPRO2D
 from morl_baselines.single_policy.ser.nl_mo_ppo import NLMOPPO
 
 from RL4CC.algorithms.algorithm import Algorithm
+from RL4CC.algorithms.generators import ipro_generator as ipro
 from RL4CC.algorithms.generators_factory import AGfactory
 from RL4CC.environment.base_multiobjective_environment import BaseMultiObjectiveEnvironment
 from RL4CC.experiments.train import TrainingExperiment
@@ -42,6 +43,46 @@ class IPROTests(unittest.TestCase):
     self.config = dict(algorithm="IPRO", env_config=self.env,
                        learner_config=self.learner, logdir=temp.name,
                        stopping_criteria={"max_iterations": 1})
+
+  def test_native_version(self):
+    required = "1.3.0+ipro.1"
+    with patch.object(ipro.morl_baselines, "__version__", required), \
+         patch.object(ipro.metadata, "version", return_value=required) as version:
+      ipro._check_native_version()
+      version.assert_called_once_with("morl-baselines")
+      version.side_effect = ipro.metadata.PackageNotFoundError
+      ipro._check_native_version()
+
+  def assert_version_rejected(self, imported, installed):
+    generator = AGfactory.create("IPRO")
+    with patch.object(ipro.morl_baselines, "__version__", imported), \
+         patch.object(ipro.metadata, "version", return_value=installed) as version, \
+         patch.object(ipro, "_IPRO") as general, patch.object(ipro, "_IPRO2D") as planar:
+      if imported is None:
+        del ipro.morl_baselines.__version__
+      if installed is None:
+        version.side_effect = ipro.metadata.PackageNotFoundError
+      with self.assertRaisesRegex(RuntimeError, r"IPRO requires morl-baselines==1\.3\.0\+ipro\.1"):
+        generator.generate(self.env, self.learner)[0].train()
+      for constructor in (general, planar):
+        constructor.assert_not_called()
+        constructor.return_value.train.assert_not_called()
+
+  def test_stock_version(self):
+    self.assert_version_rejected("1.3.0", "1.3.0")
+
+  def test_incompatible_version(self):
+    for version in ("1.4.0", "1.3.0+ipro.2", ""):
+      with self.subTest(version=version):
+        self.assert_version_rejected(version, None)
+
+  def test_missing_version(self):
+    self.assert_version_rejected(None, None)
+    self.assert_version_rejected(None, "1.3.0+ipro.1")
+
+  def test_conflicting_versions(self):
+    self.assert_version_rejected("1.3.0+ipro.1", "1.3.0")
+    self.assert_version_rejected("1.3.0", "1.3.0+ipro.1")
 
   def test_invalid(self):
     self.assertEqual(AGfactory.get_backend("IPRO"), "morl")

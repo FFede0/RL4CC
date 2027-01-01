@@ -1,17 +1,36 @@
 """Configuration and environment boundary for native IPRO."""
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from importlib import metadata
 from inspect import signature
 import random
 
 import gymnasium as gym
 import mo_gymnasium as mo
+import morl_baselines
 import numpy as np
 import torch
 from morl_baselines.multi_policy.ipro.ipro import IPRO
 from morl_baselines.multi_policy.ipro.ipro_2d import IPRO2D
 
 from RL4CC.algorithms.generators.morl_algorithm_generatory import MORLAlgorithmGenerator
+
+
+def _check_native_version():
+  required = "1.3.0+ipro.1"
+  imported = getattr(morl_baselines, "__version__", None)
+  try:
+    installed = metadata.version("morl-baselines")
+  except metadata.PackageNotFoundError:
+    installed = "unavailable"
+    if imported == required:
+      return  # Source checkouts can lack distribution metadata.
+  if imported != required or installed != required:
+    raise RuntimeError(
+      f"IPRO requires morl-baselines=={required}, imported version {imported!r}, "
+      f"distribution version {installed!r}. Install the pinned native revision "
+      "from docs/ipro_integration/architecture_a.md."
+    )
 
 
 class _PolicySnapshots:
@@ -180,6 +199,7 @@ class IPROGenerator(MORLAlgorithmGenerator):
 
   def generate(self, env_config, learner_config=None, exp_logdir=None,
                eval_interval=None, **kwargs):
+    _check_native_version()
     if not env_config.get("env_name"):
       raise ValueError("IPRO requires env_name")
     if not learner_config or kwargs.get("multiagent") or "agents" in env_config:
